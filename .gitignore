@@ -26,3 +26,11 @@ CMakeUserPresets.json
 
 /SHA256SUMS.txt
 /DEPENDENCIES.txt
+
+# Credentials and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.ssh/
