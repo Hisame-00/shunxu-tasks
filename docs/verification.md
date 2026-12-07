@@ -5,3 +5,5 @@ Manual acceptance before public release: Windows 11 at 100% and elevated DPI; op
 
 Carry-forward tests cover skipped days, inclusive completion, undo, edited versions, rejected duplicate completion, search cutoff and backup restore. The UI refreshes dates while windows are open (within 15 seconds), without a resident background timer.
 Schema-3 fixture tests verify an existing native database and old backup migrate to schema 4 without losing identity, marks, settings or wallpaper. UI smoke selects the actual sixth recurrence menu item.
+
+The executable smoke test checks the embedded LICENSE and NOTICE text and the presence of the license dialog resource. Manually open Settings → License, check scrolling and closing the dialog, and confirm the standalone executable runs from a writable folder.

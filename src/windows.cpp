@@ -470,6 +470,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int){
         if(invalidArgs)return 2;
         if(uiTest){try{return uiSmoke(testPath);}catch(const std::exception& e){std::ofstream out(testPath/L"ui-result.txt");out<<e.what()<<'\n';return 3;}catch(...){return 4;}}
         if(test){
+            auto legal=licenseText();if(legal.size()<10000||legal.find(L"Apache License")==std::wstring::npos||legal.find(L"Copyright 2026 Hisame-00")==std::wstring::npos||!FindResourceW(instance,MAKEINTRESOURCEW(105),RT_DIALOG))return 5;
             graphics();{Store db(testPath/L"native-smoke.sqlite3");auto d=today();auto id=db.add({0,"Smoke",d,Repeat::once,0});db.mark(id,d,true);if(!db.day(d).front().done)return 2;db.erase(id);}
             releaseGraphics();return 0;
         }

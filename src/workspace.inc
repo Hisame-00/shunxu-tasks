@@ -298,6 +298,7 @@ void drawSettings(View& v,Paint& p){
     v.scrollLimit=std::max(0.f,y+v.offset+50-(z.height-55));clamp(v);
     scrollbar(v,p,65,z.height-55,z.height-120+v.scrollLimit,v.offset);
     auto about=fg();about.a=.45f;p.text(L"Shunxu-Tasks · 1.0 Beta 1",D2D1::RectF(l,z.height-23,right,z.height-9),11,about);
+    button(v,p,D2D1::RectF(l+180,z.height-45,l+300,z.height-13),tr(L"License",L"Лицензия"),[&v]{showLicense(v.window);},true,false,14);
     button(v,p,D2D1::RectF(z.width-180,z.height-45,z.width-20,z.height-13),tr(L"Reset settings",L"Сбросить настройки"),[&v]{
         if(!confirm(v.window,tr(L"Reset settings?",L"Сбросить настройки?")))return;
         changeStartup(false);{Store db(database);db.preference("theme","DARK");db.preference("language","en");db.preference("closeToTray","true");db.preference("firstWeekday","0");db.preference("autostart","false");db.wallpaper({});}

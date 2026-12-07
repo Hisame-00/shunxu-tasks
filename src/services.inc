@@ -1,4 +1,34 @@
 // File services and lazily decoded wallpaper. No external runtime.
+// Read the license directly from embedded resources, without writing any files.
+std::wstring licenseResource(int id){
+    auto r=FindResourceW(instance,MAKEINTRESOURCEW(id),RT_RCDATA);
+    if(!r)throw std::runtime_error("Missing license resource");
+    auto data=static_cast<const char*>(LockResource(LoadResource(instance,r)));
+    auto size=SizeofResource(instance,r);
+    if(!data||!size)throw std::runtime_error("Empty license resource");
+    auto raw=wide(std::string(data,size));std::wstring text;
+    for(std::size_t i=0;i<raw.size();++i){
+        if(raw[i]==L'\n'&&(i==0||raw[i-1]!=L'\r'))text+=L'\r';
+        text+=raw[i];
+    }
+    return text;
+}
+std::wstring licenseText(){return licenseResource(104)+L"\r\n\r\n"+licenseResource(103);}
+INT_PTR CALLBACK licenseDialogProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_INITDIALOG){
+        SetWindowTextW(w,tr(L"Shunxu-Tasks - License",L"Shunxu-Tasks - Лицензия"));
+        SetDlgItemTextW(w,1001,reinterpret_cast<const wchar_t*>(lp));
+        SendDlgItemMessageW(w,1001,EM_SETSEL,0,0);
+        SetFocus(GetDlgItem(w,IDOK));return FALSE;
+    }
+    if(msg==WM_CLOSE||(msg==WM_COMMAND&&(LOWORD(wp)==IDOK||LOWORD(wp)==IDCANCEL))){EndDialog(w,0);return TRUE;}
+    return FALSE;
+}
+void showLicense(HWND owner){
+    auto text=licenseText();
+    if(DialogBoxParamW(instance,MAKEINTRESOURCEW(105),owner,licenseDialogProc,reinterpret_cast<LPARAM>(text.c_str()))==-1)
+        throw std::runtime_error("License dialog initialization failed");
+}
 std::optional<std::filesystem::path> fileDialog(HWND owner,bool save,const wchar_t* filter,const wchar_t* extension,const std::filesystem::path& initial={},const wchar_t* suggested=L""){
     std::array<wchar_t,32768> buffer{};wcsncpy_s(buffer.data(),buffer.size(),suggested,_TRUNCATE);
     auto dir=initial.wstring();OPENFILENAMEW of{sizeof(of)};of.hwndOwner=owner;of.lpstrFilter=filter;of.lpstrFile=buffer.data();of.nMaxFile=DWORD(buffer.size());

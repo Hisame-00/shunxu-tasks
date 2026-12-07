@@ -24,7 +24,7 @@ English and Russian languages. Light and dark themes.
 
 ## Run
 
-Download the portable Windows x64 ZIP from Releases when available. Extract it into a writable folder and run `Shunxu-Tasks.exe`.
+Download `Shunxu-Tasks.exe` from Releases when available. Place it in a writable folder and run it. No archive extraction is required. The full license and NOTICE are available offline in Settings → License.
 
 No Java or separately installed runtime is required.
 
@@ -63,7 +63,7 @@ See [verification](docs/verification.md) and [distribution notes](docs/distribut
 
 Минималистичный локальный портативный органайзер для Windows.
 
-Распакуйте архив в доступную для записи папку и запустите `Shunxu-Tasks.exe`.
+Скачайте `Shunxu-Tasks.exe` из Releases, поместите в доступную для записи папку и запустите. Полный текст лицензии и NOTICE доступен без интернета в Настройки → Лицензия.
 
 Данные сохраняются в `native-data/`, резервные копии — в `backups/` по умолчанию.
 
