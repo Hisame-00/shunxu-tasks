@@ -1,0 +1,135 @@
+// File services and lazily decoded wallpaper. No external runtime.
+std::optional<std::filesystem::path> fileDialog(HWND owner,bool save,const wchar_t* filter,const wchar_t* extension,const std::filesystem::path& initial={},const wchar_t* suggested=L""){
+    std::array<wchar_t,32768> buffer{};wcsncpy_s(buffer.data(),buffer.size(),suggested,_TRUNCATE);
+    auto dir=initial.wstring();OPENFILENAMEW of{sizeof(of)};of.hwndOwner=owner;of.lpstrFilter=filter;of.lpstrFile=buffer.data();of.nMaxFile=DWORD(buffer.size());
+    of.lpstrDefExt=extension;of.lpstrInitialDir=dir.empty()?nullptr:dir.c_str();of.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
+    if(save?GetSaveFileNameW(&of):GetOpenFileNameW(&of))return std::filesystem::path(buffer.data());return {};
+}
+ComPtr<IWICBitmapSource> decodeWallpaper(std::vector<unsigned char>& bytes){
+    ComPtr<IWICImagingFactory> wic;require(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(wic.GetAddressOf())));
+    ComPtr<IWICStream> stream;require(wic->CreateStream(stream.GetAddressOf()));require(stream->InitializeFromMemory(bytes.data(),DWORD(bytes.size())));
+    ComPtr<IWICBitmapDecoder> decoder;require(wic->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,decoder.GetAddressOf()));
+    ComPtr<IWICBitmapFrameDecode> frame;require(decoder->GetFrame(0,frame.GetAddressOf()));UINT w=0,h=0;require(frame->GetSize(&w,&h));
+    if(!w||!h||w>20000||h>20000||uint64_t(w)*h>100000000ull)throw std::runtime_error("Image exceeds limit");
+    float factor=std::min({1.f,1600.f/w,1000.f/h});
+    ComPtr<IWICBitmapScaler> scaler;require(wic->CreateBitmapScaler(scaler.GetAddressOf()));
+    require(scaler->Initialize(frame.Get(),std::max(1u,UINT(w*factor)),std::max(1u,UINT(h*factor)),WICBitmapInterpolationModeFant));
+    ComPtr<IWICFormatConverter> converter;require(wic->CreateFormatConverter(converter.GetAddressOf()));
+    require(converter->Initialize(scaler.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
+    ComPtr<IWICBitmap> bitmap;require(wic->CreateBitmapFromSource(converter.Get(),WICBitmapCacheOnLoad,bitmap.GetAddressOf()));
+    ComPtr<IWICBitmapSource> result;require(bitmap.As(&result));return result;
+}
+void drawWallpaper(View& v,Paint& p){
+    if(!wallpaperPresent)return;
+    if(!v.wallpaperAttempted){
+        v.wallpaperAttempted=true;
+        try{Store db(database);auto bytes=db.wallpaper();if(!bytes.empty()){auto image=decodeWallpaper(bytes);
+            UINT iw=0,ih=0;require(image->GetSize(&iw,&ih));double low=1,high=0;
+            for(UINT y=0;y<ih;y+=std::max(1u,ih/32))for(UINT x=0;x<iw;x+=std::max(1u,iw/32)){
+                WICRect r{INT(x),INT(y),1,1};BYTE b[4]{};if(SUCCEEDED(image->CopyPixels(&r,4,4,b))){
+                    double lum=(.2126*b[2]+.7152*b[1]+.0722*b[0])/255;low=std::min(low,lum);high=std::max(high,lum);
+                }
+            }
+            double floor=light?(.46-low)/std::max(.01,1-low):1-.36/std::max(.36,high);
+            v.wallpaperShade=float(std::clamp(floor,light?.20:.42,light?.50:.80));
+            require(v.target->CreateBitmapFromWicBitmap(image.Get(),nullptr,v.wallpaperBitmap.GetAddressOf()));}}catch(...){}
+    }
+    if(!v.wallpaperBitmap)return;
+    auto size=logical(v),image=v.wallpaperBitmap->GetSize();float w=size.width-58,h=size.height;
+    if(w<=0||h<=0)return;
+    float zoom=std::max(w/image.width,h/image.height),cw=w/zoom,ch=h/zoom;
+    auto source=D2D1::RectF((image.width-cw)/2,(image.height-ch)/2,(image.width+cw)/2,(image.height+ch)/2);
+    auto dest=D2D1::RectF(58,0,size.width,size.height);
+    p.rt->DrawBitmap(v.wallpaperBitmap.Get(),dest,1,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,source);
+    p.fill(dest,light?D2D1::ColorF(1,1,1,v.wallpaperShade):D2D1::ColorF(0,0,0,v.wallpaperShade));
+}
+void changeStartup(bool on){
+    HKEY key{};if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)throw std::runtime_error("Startup registry unavailable");
+    LSTATUS result=ERROR_SUCCESS;
+    // Only change this application's per-user startup registration.
+    if(on){auto value=L"\""+(home/L"Shunxu-Tasks.exe").wstring()+L"\" --tray";result=RegSetValueExW(key,L"Shunxu-Tasks-Native",0,REG_SZ,reinterpret_cast<const BYTE*>(value.c_str()),DWORD((value.size()+1)*sizeof(wchar_t)));}
+    else{result=RegDeleteValueW(key,L"Shunxu-Tasks-Native");if(result==ERROR_FILE_NOT_FOUND)result=ERROR_SUCCESS;}
+    RegCloseKey(key);if(result!=ERROR_SUCCESS)throw std::runtime_error("Startup setting failed");
+}
+void saveGeometry(View& v){
+    if(!v.window||v.popup)return;
+    WINDOWPLACEMENT wp{sizeof(wp)};if(!GetWindowPlacement(v.window,&wp))return;
+    auto r=wp.rcNormalPosition;
+    try{Store db(database);db.preference("geometry",std::to_string(r.left)+","+std::to_string(r.top)+","+std::to_string(r.right-r.left)+","+std::to_string(r.bottom-r.top));db.preference("maximized",wp.showCmd==SW_SHOWMAXIMIZED?"true":"false");}catch(...){}
+}
+void restoreGeometry(int& x,int& y,int& w,int& h,const RECT& work){
+    try{Store db(database);auto value=db.preference("geometry");int xx,yy,ww,hh;
+        if(value&&sscanf_s(value->c_str(),"%d,%d,%d,%d",&xx,&yy,&ww,&hh)==4&&ww>=520&&hh>=400&&ww<=10000&&hh<=10000){
+            w=std::min(ww,int(work.right-work.left));h=std::min(hh,int(work.bottom-work.top));
+            x=std::clamp(xx,int(work.left),std::max(int(work.left),int(work.right)-w));y=std::clamp(yy,int(work.top),std::max(int(work.top),int(work.bottom)-h));
+        }
+    }catch(...){}
+}
+void chooseWallpaper(View& v){
+    auto file=fileDialog(v.window,false,L"Images (*.png;*.jpg;*.jpeg)\0*.png;*.jpg;*.jpeg\0\0",nullptr,lastFolder);
+    if(!file)return;auto n=std::filesystem::file_size(*file);if(!n||n>32*1024*1024)throw std::runtime_error("Image exceeds limit");
+    std::ifstream in(*file,std::ios::binary);if(!in)throw std::runtime_error("Cannot read image");
+    std::vector<unsigned char> bytes(static_cast<std::size_t>(n));if(!in.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(n)))throw std::runtime_error("Cannot read image");
+    decodeWallpaper(bytes);v.newWallpaper=std::move(bytes);v.draftWallpaper=true;v.wallpaperChanged=true;lastFolder=file->parent_path();
+    {Store db(database);db.preference("wallpaperFolder",utf8(lastFolder.wstring()));}
+}
+void saveBackup(View& v){
+    auto folder=home/L"backups";std::filesystem::create_directories(folder);
+    auto name=L"Shunxu-Tasks-"+wide(date_string(today()))+L".sqlite3";
+    auto file=fileDialog(v.window,true,L"Native backup (*.sqlite3)\0*.sqlite3\0\0",L"sqlite3",folder,name.c_str());
+    if(!file)return;Store db(database);db.backup(*file);
+    info(v.window,tr(L"Backup saved.",L"Резервная копия сохранена."));
+}
+void openBackups(View& v){
+    auto folder=home/L"backups";std::filesystem::create_directories(folder);ShellExecuteW(v.window,L"open",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+}
+void readSettings(){
+    Store db(database);ru=db.preference("language")=="ru";light=db.preference("theme")=="LIGHT";closeToTray=db.preference("closeToTray")!="false";
+    autostart=db.preference("autostart")=="true";wallpaperPresent=db.hasWallpaper();firstWeekday=0;
+    if(auto week=db.preference("firstWeekday");week&&week->size()==1&&(*week)[0]>='0'&&(*week)[0]<='6')firstWeekday=(*week)[0]-'0';
+}
+void applyWindowBrand(HWND w);
+void restoreBackup(View& v){
+    auto file=fileDialog(v.window,false,L"Native backup (*.sqlite3)\0*.sqlite3\0\0",L"sqlite3",home/L"backups");
+    if(!file)return;if(std::filesystem::equivalent(*file,database))return;
+    if(!confirm(v.window,tr(L"Replace all current native data with this backup?",L"Заменить все текущие данные нативной версии этой копией?")))return;
+    auto folder=home/L"backups";std::filesystem::create_directories(folder);
+    auto stamp=std::chrono::system_clock::now().time_since_epoch().count();
+    auto safety=folder/(L"before-restore-"+wide(std::to_string(stamp))+L".sqlite3");
+    {Store db(database);db.backup(safety);db.restore(*file);}
+    readSettings();if(auto current=mainView.window)applyWindowBrand(current);if(trayView.window)applyWindowBrand(trayView.window);
+    v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;refresh();navigate(v,Page::settings);
+    changeStartup(autostart);
+}
+
+int initialShow(){
+    try{Store db(database);if(db.preference("maximized")=="true")return SW_MAXIMIZE;}catch(...){}
+    return SW_SHOW;
+}
+HICON makeTrayGlyph(){
+    DWORD value=0,size=sizeof(value);
+    bool darkIcon=RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS&&value==1;
+    std::array<BYTE,32> mask{},pixels{};mask.fill(0xff);
+    auto dot=[&](int x,int y){BYTE bit=BYTE(0x80u>>(x%8));int i=y*2+x/8;mask[i]&=BYTE(~bit);if(!darkIcon)pixels[i]|=bit;};
+    for(int y:{3,8,13}){dot(1,y);dot(2,y+1);dot(3,y);dot(4,y-1);dot(5,y-2);for(int x=8;x<15;++x)dot(x,y);}
+    return CreateIcon(instance,16,16,1,1,mask.data(),pixels.data());
+}
+HICON makeBrand(bool bright){
+    try{
+        auto resource=FindResourceW(instance,MAKEINTRESOURCEW(bright?101:102),RT_RCDATA);
+        if(!resource)return nullptr;auto data=static_cast<const unsigned char*>(LockResource(LoadResource(instance,resource)));auto size=SizeofResource(instance,resource);
+        if(!data||!size)return nullptr;
+        std::vector<unsigned char> bytes(data,data+size);auto image=decodeWallpaper(bytes);UINT w=0,h=0;require(image->GetSize(&w,&h));
+        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=LONG(w);info.bmiHeader.biHeight=-LONG(h);info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+        void* bits=nullptr;auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        if(!bitmap)return nullptr;
+        auto hr=image->CopyPixels(nullptr,w*4,w*h*4,static_cast<BYTE*>(bits));if(FAILED(hr)){DeleteObject(bitmap);return nullptr;}
+        std::vector<BYTE> mask(((w+15)/16)*2*h,0);auto mono=CreateBitmap(int(w),int(h),1,1,mask.data());if(!mono){DeleteObject(bitmap);return nullptr;}
+        ICONINFO ii{};ii.fIcon=TRUE;ii.hbmColor=bitmap;ii.hbmMask=mono;auto result=CreateIconIndirect(&ii);DeleteObject(bitmap);DeleteObject(mono);return result;
+    }catch(...){return nullptr;}
+}
+void applyWindowBrand(HWND w){
+    int dark=light?0:1;DwmSetWindowAttribute(w,20,&dark,sizeof(dark));
+    auto& icon=light?brandLight:brandDark;if(!icon)icon=makeBrand(light);
+    if(icon){SendMessageW(w,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(icon));SendMessageW(w,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(icon));}
+}

@@ -1,0 +1,7 @@
+# Verification
+C++23 core tests cover date validation, monthly/yearly skipped dates, weekly masks, per-date marks, history, conflict rejection, deletion/cascade, backups, restore and corruption rejection. Windows smoke checks initialize the graphics stack and isolated database. UI smoke checks both themes, four calendar modes, search, settings, editor, keyboard editing shortcuts, completion/scroll retention, tray and graphics release.
+
+Manual acceptance before public release: Windows 11 at 100% and elevated DPI; open/close/relaunch, tray interaction, all recurrence rules and history, backup recovery, wallpaper selection, autostart toggle, memory in main/tray/idle, and clean unzip on a second Windows system. No automated test establishes pixel-perfect screenshots or actual memory use on every device. The visual layout is intentionally kept stable.
+
+Carry-forward tests cover skipped days, inclusive completion, undo, edited versions, rejected duplicate completion, search cutoff and backup restore. The UI refreshes dates while windows are open (within 15 seconds), without a resident background timer.
+Schema-3 fixture tests verify an existing native database and old backup migrate to schema 4 without losing identity, marks, settings or wallpaper. UI smoke selects the actual sixth recurrence menu item.

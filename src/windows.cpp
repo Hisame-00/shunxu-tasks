@@ -1,0 +1,497 @@
+// Apache-2.0 — native Windows presentation, initial milestone.
+#include "store.hpp"
+#include <windows.h>
+#include <shellapi.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+#include <windowsx.h>
+#include <algorithm>
+#include <memory>
+#include <filesystem>
+#include <vector>
+#include <string>
+#include <stdexcept>
+#include <functional>
+#include <array>
+#include <cwchar>
+#include <cwctype>
+#include <dwmapi.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <wincodec.h>
+#include <fstream>
+#include <iterator>
+#include <cstdio>
+#include <cmath>
+#include <uxtheme.h>
+using Microsoft::WRL::ComPtr;
+using namespace shunxu;
+namespace {
+constexpr UINT trayMessage=WM_APP+10, activateMessage=WM_APP+11;
+constexpr wchar_t hostClass[]=L"ShunxuNativeHost",viewClass[]=L"ShunxuNativeView",editorClass[]=L"ShunxuNativeEditor";
+HINSTANCE instance;
+HWND host=nullptr,editor=nullptr;
+HANDLE lockFile=INVALID_HANDLE_VALUE;
+std::filesystem::path home,database;
+NOTIFYICONDATAW tray{};
+bool trayReady=false,light=false,ru=false,closeToTray=true;
+bool popupActive=false;
+int renderFailures=0;
+UINT taskbarCreated{};
+HICON trayGlyph{},brandDark{},brandLight{};
+int firstWeekday=0;
+bool autostart=false,wallpaperPresent=false;
+std::filesystem::path lastFolder;
+std::optional<Event> editing;
+Date editorDate{};
+ComPtr<ID2D1Factory> factory;
+ComPtr<IDWriteFactory> writing;
+struct CachedFormat {
+    float size;bool bold,center,cjk,russian,trim;
+    ComPtr<IDWriteTextFormat> format;
+};
+std::vector<CachedFormat> textFormats;
+enum class Page { today,calendar,search,settings };
+enum class Mode { day,week,month,year };
+struct Hit { D2D1_RECT_F rect;std::function<void()> run; };
+struct View {
+    HWND window{};
+    bool popup{};
+    Date date{};
+    std::vector<Occurrence> rows;
+    ComPtr<ID2D1HwndRenderTarget> target;
+    float offset{},hoverX{-1},hoverY{-1};
+    float scrollGoal{},gridGoal{};bool scrolling{};
+    int chromeHover=-1;
+    struct ScrollTrack {float top{},bottom{},thumb{},length{};bool grid{};};
+    std::vector<ScrollTrack> scrollTracks;
+    bool draggingScroll{},dragGrid{};float dragStartY{},dragStartOffset{},dragTravel{},dragLimit{};
+    HFONT searchFont{};
+    float wallpaperShade=.42f;
+    UINT dpi=96;
+    Page page=Page::today;Mode mode=Mode::month;Date anchor{},first{};
+    std::optional<Date> selected;
+    std::vector<std::vector<Occurrence>> calendar;
+    std::vector<Occurrence> hits;
+    std::vector<Hit> actions;
+    HWND searchBox{};
+    ComPtr<ID2D1Bitmap> wallpaperBitmap;
+    bool wallpaperAttempted{};
+    bool draftAuto{},draftWallpaper{},wallpaperChanged{};
+    std::vector<unsigned char> newWallpaper;
+    float gridOffset{},gridLimit{},detailTop{},scrollLimit{};
+    std::wstring query;
+    bool draftLight{},draftRu{},draftTray{true};int draftWeek{},expanded{-1};
+};
+View mainView{},trayView{};
+std::wstring wide(const std::string& value){
+    if(value.empty())return {};
+    int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),int(value.size()),nullptr,0);
+    if(!n)throw std::runtime_error("Invalid UTF-8");
+    std::wstring result(n,L'\0');
+    MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),int(value.size()),result.data(),n);return result;
+}
+std::string utf8(const std::wstring& value){
+    if(value.empty())return {};
+    int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),int(value.size()),nullptr,0,nullptr,nullptr);
+    if(!n)throw std::runtime_error("Invalid UTF-16");
+    std::string result(n,'\0');
+    WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),int(value.size()),result.data(),n,nullptr,nullptr);return result;
+}
+const wchar_t* tr(const wchar_t* en,const wchar_t* russian){return ru?russian:en;}
+void require(HRESULT hr){if(FAILED(hr))throw std::runtime_error("Windows graphics operation failed");}
+Date today(){SYSTEMTIME time{};GetLocalTime(&time);return make_date(time.wYear,time.wMonth,time.wDay);}
+std::wstring dateLabel(Date date){
+    auto d=std::chrono::year_month_day{date};SYSTEMTIME s{};
+    s.wYear=WORD(int(d.year()));s.wMonth=WORD(unsigned(d.month()));s.wDay=WORD(unsigned(d.day()));
+    wchar_t result[128]{};
+    if(GetDateFormatEx(ru?L"ru-RU":L"en-US",DATE_LONGDATE,&s,nullptr,result,128,nullptr))return result;
+    return wide(date_string(date));
+}
+void info(HWND owner,const std::wstring& message);
+bool confirm(HWND owner,const std::wstring& message);
+int themedMenu(HWND owner,POINT point,const std::vector<std::pair<int,std::wstring>>& entries,bool alignRight=false);
+void error(HWND owner){info(owner,tr(L"The operation could not be completed.",L"Не удалось выполнить операцию."));}
+void graphics(){
+    if(!factory)require(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()));
+    if(!writing)require(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writing.GetAddressOf())));
+}
+void releaseGraphics(){
+    if(mainView.window||trayView.window||editor)return;
+    mainView.target.Reset();trayView.target.Reset();std::vector<CachedFormat>().swap(textFormats);writing.Reset();factory.Reset();
+}
+Date weekStart(Date d){
+    return d-std::chrono::days{(int(std::chrono::weekday{d}.iso_encoding())-1-firstWeekday+7)%7};
+}
+Date monthStart(Date d){auto x=std::chrono::year_month_day{d};return Date{x.year()/x.month()/1};}
+Date shiftMonth(Date d,int n){auto x=std::chrono::year_month_day{monthStart(d)}+std::chrono::months{n};return Date{x};}
+void load(View& v){
+    Store db(database);v.date=today();
+    if(v.popup||v.page==Page::today){v.rows=db.day(v.date);}
+    else if(v.page!=Page::calendar){std::vector<Occurrence>().swap(v.rows);}
+    if(!v.popup&&v.page==Page::calendar){
+        auto first=v.anchor,last=v.anchor;
+        if(v.mode==Mode::week){first=weekStart(first);last=first+std::chrono::days{6};}
+        if(v.mode==Mode::month){first=weekStart(monthStart(v.anchor));last=weekStart(shiftMonth(v.anchor,1)-std::chrono::days{1})+std::chrono::days{6};}
+        if(v.mode==Mode::year){auto y=std::chrono::year_month_day{v.anchor}.year();first=Date{y/1/1};last=Date{y/12/31};}
+        v.first=first;v.calendar=db.range(first,last);
+        v.rows=v.selected?db.day(*v.selected):std::vector<Occurrence>{};
+    }
+    if(v.window)InvalidateRect(v.window,nullptr,FALSE);
+}
+void search(View& v);
+void refresh(){
+    if(mainView.window){load(mainView);if(mainView.page==Page::search&&mainView.searchBox)search(mainView);}
+    if(trayView.window)load(trayView);
+}
+D2D1_COLOR_F color(unsigned dark,unsigned bright){return D2D1::ColorF(light?bright:dark);}
+struct Paint {
+    ID2D1RenderTarget* rt;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    explicit Paint(ID2D1RenderTarget* target):rt(target){require(rt->CreateSolidColorBrush(color(0xeeeeee,0x252525),brush.GetAddressOf()));}
+    void fill(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=0){
+        brush->SetColor(c);
+        if(radius)rt->FillRoundedRectangle(D2D1::RoundedRect(r,radius,radius),brush.Get());else rt->FillRectangle(r,brush.Get());
+    }
+    void border(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=4){
+        brush->SetColor(c);if(radius>0)rt->DrawRoundedRectangle(D2D1::RoundedRect(r,radius,radius),brush.Get());else rt->DrawRectangle(r,brush.Get());
+    }
+    void line(float x,float y,float a,float b,D2D1_COLOR_F c,float width=1){
+        brush->SetColor(c);rt->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(a,b),brush.Get(),width);
+    }
+    void text(const std::wstring& s,D2D1_RECT_F r,float size,D2D1_COLOR_F c,bool bold=false,bool center=false,bool trim=false){
+
+        if(r.right<=r.left||r.bottom<=r.top||s.empty())return;
+        bool cjk=s==L"顺序 Tasks";
+        auto found=std::find_if(textFormats.begin(),textFormats.end(),[&](const auto& a){return a.size==size&&a.bold==bold&&a.center==center&&a.cjk==cjk&&a.russian==ru&&a.trim==trim;});
+        if(found==textFormats.end()){
+            CachedFormat cached{size,bold,center,cjk,ru,trim,{}};
+            require(writing->CreateTextFormat(cjk?L"Microsoft YaHei UI":L"Segoe UI",nullptr,bold?DWRITE_FONT_WEIGHT_BOLD:DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,ru?L"ru-RU":L"en-US",cached.format.GetAddressOf()));
+            require(cached.format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+            require(cached.format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+            if(center)require(cached.format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER));
+            if(trim){DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};ComPtr<IDWriteInlineObject> sign;
+                require(writing->CreateEllipsisTrimmingSign(cached.format.Get(),sign.GetAddressOf()));require(cached.format->SetTrimming(&trimming,sign.Get()));}
+            if(textFormats.size()>=64)textFormats.clear();
+            textFormats.push_back(std::move(cached));found=std::prev(textFormats.end());
+        }
+        brush->SetColor(c);rt->DrawText(s.data(),UINT32(s.size()),found->format.Get(),r,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+};
+// Standard Win32 EDIT has legacy Ctrl+Backspace and Ctrl+A behavior.
+// Handle their translated characters exactly once and keep native undo/IME.
+bool editShortcut(HWND w,WPARAM ch){
+    if(ch==1){SendMessageW(w,EM_SETSEL,0,-1);return true;}
+    if(ch!=127)return false;
+    DWORD start=0,end=0;SendMessageW(w,EM_GETSEL,reinterpret_cast<WPARAM>(&start),reinterpret_cast<LPARAM>(&end));
+    int n=GetWindowTextLengthW(w);std::wstring value(std::size_t(n)+1,L'\0');GetWindowTextW(w,value.data(),n+1);value.resize(std::size_t(n));
+    auto previous=[&](std::size_t i){if(i==0)return i;--i;if(i>0&&value[i]>=0xDC00&&value[i]<=0xDFFF&&value[i-1]>=0xD800&&value[i-1]<=0xDBFF)--i;return i;};
+    auto kind=[&](std::size_t i){wchar_t c=value[i];if(std::iswspace(c))return 0;if(std::iswpunct(c))return 1;return 2;};
+    if(start==end&&start>0){
+        std::size_t i=std::min<std::size_t>(start,value.size());
+        while(i>0&&kind(previous(i))==0)i=previous(i);
+        if(i>0){int k=kind(previous(i));while(i>0&&kind(previous(i))==k)i=previous(i);}
+        start=DWORD(i);
+    }
+    if(start!=end){SendMessageW(w,EM_SETSEL,start,end);SendMessageW(w,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(L""));}
+    return true;
+}
+LRESULT CALLBACK editSubclass(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_CHAR&&editShortcut(w,wp))return 0;
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(w,editSubclass,id);
+    return DefSubclassProc(w,msg,wp,lp);
+}
+void installEditShortcuts(HWND w){if(!SetWindowSubclass(w,editSubclass,1,0))throw std::runtime_error("Text shortcut initialization failed");}
+constexpr float top=135,rowHeight=35;
+float scale(const View& v){return float(v.dpi)/96.0f;}
+D2D1_SIZE_F logical(const View& v){
+    RECT r{};GetClientRect(v.window,&r);return D2D1::SizeF(float(r.right)/scale(v),std::max(0.f,float(r.bottom)/scale(v)-28.f));
+}
+float contentBottom(const View& v){return logical(v).height-(v.popup?53.f:12.f);}
+float maxScroll(const View& v){return v.scrollLimit;}
+void clamp(View& v){v.offset=std::clamp(v.offset,0.f,maxScroll(v));}
+void stopScroll(View& v){if(v.window)KillTimer(v.window,3);v.scrolling=false;v.scrollGoal=v.offset;v.gridGoal=v.gridOffset;}
+bool inside(float x,float y,D2D1_RECT_F r){return x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom;}
+D2D1_RECT_F addRect(const View& v){float w=logical(v).width;return D2D1::RectF(w-56,16,w-22,48);}
+void createEvent(View& v,Date date,std::optional<Event> event={},std::optional<D2D1_RECT_F> anchor={});
+void rowMenu(View& v,std::size_t i,int x,int y);
+void showMain();
+void navigate(View& v,Page page);
+#include "services.inc"
+#include "workspace.inc"
+void paint(View& v){
+    if(!v.target){
+        graphics();RECT r{};GetClientRect(v.window,&r);if(r.right<=0||r.bottom<=0)return;
+        require(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,D2D1::PixelFormat(),float(v.dpi),float(v.dpi)),
+            D2D1::HwndRenderTargetProperties(v.window,D2D1::SizeU(UINT(r.right),UINT(r.bottom))),v.target.GetAddressOf()));
+    }
+    auto size=logical(v);auto rt=v.target.Get();
+    rt->BeginDraw();rt->Clear(color(0x222222,0xfafafa));v.actions.clear();v.scrollTracks.clear();
+    Paint p(rt);
+    p.fill(D2D1::RectF(0,0,size.width,28),color(0x171717,0xe8e8e8));
+    p.text(L"顺序 Tasks",D2D1::RectF(10,0,size.width-140,28),15,color(0xeeeeee,0x252525));
+    auto c=color(0xeeeeee,0x252525);
+    for(int i=0;i<(v.popup?1:3);++i){
+        float x=size.width-44.f*(i+1),cx=x+22;
+        if(v.chromeHover==i)p.fill(D2D1::RectF(x,0,x+44,28),i==0?D2D1::ColorF(0xb73535):color(0x383838,0xdddddd));
+        if(i==0){auto stroke=v.chromeHover==0?D2D1::ColorF(0xffffff):c;p.line(cx-5,9,cx+5,19,stroke,1.3f);p.line(cx+5,9,cx-5,19,stroke,1.3f);}
+        if(i==1){if(IsZoomed(v.window)){p.border(D2D1::RectF(cx-6,10,cx+3,19),c,0);p.line(cx-3,7,cx+6,7,c);p.line(cx+6,7,cx+6,16,c);}else p.border(D2D1::RectF(cx-5,9,cx+5,19),c,0);}
+        if(i==2)p.line(cx-6,14,cx+6,14,c,1.3f);
+    }
+    rt->SetTransform(D2D1::Matrix3x2F::Translation(0,28));
+    if(!v.popup){drawWallpaper(v,p);drawNavigation(v,p);}
+    if(v.popup||v.page==Page::today)drawToday(v,p);
+    else if(v.page==Page::calendar)drawCalendar(v,p);
+    else if(v.page==Page::search)drawSearch(v,p);
+    else drawSettings(v,p);
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    HRESULT hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET){v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;v.target.Reset();}else require(hr);
+}
+void showView(View& v,bool popup);
+void showMain(){showView(mainView,false);navigate(mainView,Page::today);SetForegroundWindow(mainView.window);}
+void shutdown(){
+    if(editor)DestroyWindow(editor);
+    if(trayView.window)DestroyWindow(trayView.window);
+    if(mainView.window){saveGeometry(mainView);DestroyWindow(mainView.window);}
+    DestroyWindow(host);
+}
+#include "editor.inc"
+#include "popups.inc"
+void rowMenu(View& v,std::size_t i,int x,int y){
+    if(i>=v.rows.size())return;auto chosen=v.rows[i];
+    POINT p{x,y};ClientToScreen(v.window,&p);
+    int cmd=themedMenu(v.window,p,{{2,tr(L"Edit",L"Редактировать")},{1,tr(L"Delete",L"Удалить")}},true);
+    if(!v.window)return;
+    if(cmd==2){auto row=chosen;if(row.date<today()){Store db(database);auto all=db.events();auto it=std::find_if(all.begin(),all.end(),[&](const Event& e){return e.id==row.event.id;});if(it!=all.end())row.event=*it;}createEvent(v,row.date,row.event);return;}
+    if(cmd==1&&confirm(v.window,tr(L"Delete this event and all its occurrences?",L"Удалить событие и все его повторения?"))){
+        {Store db(database);db.erase(chosen.event.id);}refresh();clamp(v);
+    }
+}
+LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
+    if(message==WM_NCCREATE){
+        auto v=static_cast<View*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        SetWindowLongPtrW(w,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(v));v->window=w;v->dpi=GetDpiForWindow(w);if(!v->dpi)v->dpi=96;return TRUE;
+    }
+    auto v=reinterpret_cast<View*>(GetWindowLongPtrW(w,GWLP_USERDATA));if(!v)return DefWindowProcW(w,message,wp,lp);
+    try{
+        switch(message){
+        case WM_PAINT:{
+            PAINTSTRUCT ps{};BeginPaint(w,&ps);
+            try{paint(*v);}catch(...){++renderFailures;v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();EndPaint(w,&ps);throw;}EndPaint(w,&ps);return 0;
+        }
+        case WM_NCCALCSIZE:{
+            if(wp&&IsZoomed(w)){MONITORINFO info{sizeof(info)};if(GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&info))reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0]=info.rcWork;}
+            return 0;
+        }
+        case WM_NCHITTEST:{
+            POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(w,&pos);RECT r{};GetClientRect(w,&r);
+            int edge=MulDiv(5,int(v->dpi),96);
+            if(!v->popup&&!IsZoomed(w)){
+                bool l=pos.x<edge,rr=pos.x>=r.right-edge,t=pos.y<edge,b=pos.y>=r.bottom-edge;
+                if(t&&l)return HTTOPLEFT;if(t&&rr)return HTTOPRIGHT;if(b&&l)return HTBOTTOMLEFT;if(b&&rr)return HTBOTTOMRIGHT;
+                if(l)return HTLEFT;if(rr)return HTRIGHT;if(t)return HTTOP;if(b)return HTBOTTOM;
+            }
+            if(pos.y<MulDiv(28,int(v->dpi),96)&&pos.x<r.right-MulDiv(v->popup?44:132,int(v->dpi),96))return HTCAPTION;
+            return HTCLIENT;
+        }
+        case WM_ERASEBKGND:return 1;
+        case WM_SIZE:if(v->target){auto a=LOWORD(lp),b=HIWORD(lp);if(a&&b&&FAILED(v->target->Resize(D2D1::SizeU(a,b)))){v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();}}layoutSearch(*v);clamp(*v);InvalidateRect(w,nullptr,FALSE);return 0;
+        case WM_DPICHANGED:{v->dpi=HIWORD(wp);stopScroll(*v);if(v->searchBox){auto old=v->searchFont;v->searchFont=CreateFontW(-MulDiv(16,int(v->dpi),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");SendMessageW(v->searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v->searchFont),TRUE);if(old)DeleteObject(old);}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layoutSearch(*v);return 0;}
+        case WM_GETMINMAXINFO:{auto m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={MulDiv(v->popup?310:760,int(v->dpi),96),MulDiv(v->popup?310:560,int(v->dpi),96)};return 0;}
+        case WM_MOUSEMOVE:{v->hoverX=GET_X_LPARAM(lp)/scale(*v);v->hoverY=GET_Y_LPARAM(lp)/scale(*v)-28;v->chromeHover=-1;
+            if(v->draggingScroll){auto& offset=v->dragGrid?v->gridOffset:v->offset;offset=std::clamp(v->dragStartOffset+(v->hoverY-v->dragStartY)*v->dragLimit/std::max(1.f,v->dragTravel),0.f,v->dragLimit);}
+            if(v->hoverY<0){int index=int((logical(*v).width-v->hoverX-.01f)/44);if(index>=0&&index<(v->popup?1:3))v->chromeHover=index;}TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,w,0};TrackMouseEvent(&t);InvalidateRect(w,nullptr,FALSE);return 0;}
+        case WM_MOUSELEAVE:v->hoverX=v->hoverY=-1;v->chromeHover=-1;InvalidateRect(w,nullptr,FALSE);return 0;
+        case WM_MOUSEWHEEL:{
+            POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(w,&pos);
+            float delta=float(GET_WHEEL_DELTA_WPARAM(wp))/WHEEL_DELTA*rowHeight*3;
+            if(!v->scrolling){v->scrollGoal=v->offset;v->gridGoal=v->gridOffset;}
+            if(v->page==Page::calendar&&!v->popup&&float(pos.y)/scale(*v)-28<v->detailTop){
+                v->gridGoal=std::clamp(v->gridGoal-delta,0.f,v->gridLimit);
+            }else{v->scrollGoal=std::clamp(v->scrollGoal-delta,0.f,v->scrollLimit);}
+            if(std::abs(v->scrollGoal-v->offset)>.1f||std::abs(v->gridGoal-v->gridOffset)>.1f){
+                v->scrolling=true;SetTimer(w,3,15,nullptr);
+            }return 0;
+        }
+        case WM_LBUTTONDOWN:{
+            float x=GET_X_LPARAM(lp)/scale(*v),y=GET_Y_LPARAM(lp)/scale(*v)-28;
+            if(x>=logical(*v).width-15){
+                stopScroll(*v);
+                for(auto& bar:v->scrollTracks)if(y>=bar.top&&y<=bar.bottom){
+                    auto& offset=bar.grid?v->gridOffset:v->offset;float limit=bar.grid?v->gridLimit:v->scrollLimit;
+                    float travel=bar.bottom-bar.top-bar.length;
+                    if(y<bar.thumb||y>bar.thumb+bar.length)offset=std::clamp((y-bar.top-bar.length/2)*limit/std::max(1.f,travel),0.f,limit);
+                    v->draggingScroll=true;v->dragGrid=bar.grid;v->dragStartY=y;v->dragStartOffset=offset;v->dragTravel=travel;v->dragLimit=limit;
+                    SetCapture(w);InvalidateRect(w,nullptr,FALSE);return 0;
+                }
+            }return 0;
+        }
+        case WM_CAPTURECHANGED:v->draggingScroll=false;return 0;
+        case WM_LBUTTONUP:{
+            if(v->draggingScroll){v->draggingScroll=false;ReleaseCapture();return 0;}
+            float x=GET_X_LPARAM(lp)/scale(*v),y=GET_Y_LPARAM(lp)/scale(*v)-28;
+            if(y<0){int index=int((logical(*v).width-x-.01f)/44);if(index==0)SendMessageW(w,WM_CLOSE,0,0);else if(!v->popup&&index==1)ShowWindow(w,IsZoomed(w)?SW_RESTORE:SW_MAXIMIZE);else if(!v->popup&&index==2)ShowWindow(w,SW_MINIMIZE);return 0;}
+            stopScroll(*v);
+            for(auto it=v->actions.rbegin();it!=v->actions.rend();++it)if(inside(x,y,it->rect)){auto action=it->run;action();if(IsWindow(w))InvalidateRect(w,nullptr,FALSE);break;}
+            return 0;
+        }
+        case WM_RBUTTONUP:{
+            if(!v->popup&&v->page==Page::calendar){auto date=calendarDateAt(*v,GET_X_LPARAM(lp)/scale(*v),GET_Y_LPARAM(lp)/scale(*v)-28);if(date){
+                POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(w,&pos);auto result=themedMenu(w,pos,{{1,tr(L"Create event",L"Создать событие")}});
+                if(result==1)createEvent(*v,*date);
+            }}return 0;
+        }
+        case WM_COMMAND:if(reinterpret_cast<HWND>(lp)==v->searchBox&&HIWORD(wp)==EN_CHANGE){SetTimer(w,2,180,nullptr);return 0;}break;
+        case WM_TIMECHANGE:if(v->date!=today())refresh();return 0;
+        case WM_ACTIVATE:if(LOWORD(wp)!=WA_INACTIVE&&v->date!=today())refresh();break;
+        case WM_TIMER:if(wp==4){if(v->date!=today())refresh();return 0;}if(wp==2){KillTimer(w,2);if(v->searchBox)search(*v);return 0;}if(wp==3){
+            v->scrollGoal=std::clamp(v->scrollGoal,0.f,v->scrollLimit);v->gridGoal=std::clamp(v->gridGoal,0.f,v->gridLimit);
+            v->offset+=(v->scrollGoal-v->offset)*.34f;v->gridOffset+=(v->gridGoal-v->gridOffset)*.34f;
+            if(std::abs(v->offset-v->scrollGoal)<.6f&&std::abs(v->gridOffset-v->gridGoal)<.6f){v->offset=v->scrollGoal;v->gridOffset=v->gridGoal;stopScroll(*v);}
+            InvalidateRect(w,nullptr,FALSE);return 0;}break;
+        case WM_CTLCOLOREDIT:if(reinterpret_cast<HWND>(lp)==v->searchBox){
+            HDC dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,light?RGB(37,37,37):RGB(238,238,238));SetBkColor(dc,light?RGB(244,244,244):RGB(31,31,31));
+            SetDCBrushColor(dc,light?RGB(244,244,244):RGB(31,31,31));return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+        }break;
+        case WM_CLOSE:if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
+        case WM_NCDESTROY:KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();releaseGraphics();break;
+        }
+    }catch(...){if(message!=WM_PAINT)error(w);return 0;}
+    return DefWindowProcW(w,message,wp,lp);
+}
+void showView(View& v,bool popup){
+    if(v.window){if(IsIconic(v.window))ShowWindow(v.window,SW_RESTORE);else ShowWindow(v.window,SW_SHOW);SetForegroundWindow(v.window);return;}
+    v.popup=popup;v.page=Page::today;v.date=today();v.anchor=v.date;v.selected.reset();v.offset=v.gridOffset=0;v.hoverX=v.hoverY=-1;v.chromeHover=-1;v.mode=Mode::month;
+    if(!popup){Store db(database);auto m=db.preference("calendar.mode");if(m&&m->size()==1&&(*m)[0]>='0'&&(*m)[0]<='3')v.mode=static_cast<Mode>((*m)[0]-'0');}
+    load(v);
+    RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
+    UINT dpi=GetDpiForSystem();int w=MulDiv(popup?355:940,int(dpi),96),h=MulDiv(popup?405:680,int(dpi),96);
+    w=std::min(w,int(work.right-work.left));h=std::min(h,int(work.bottom-work.top));
+    int x=popup?work.right-w-10:work.left+(work.right-work.left-w)/2;
+    int y=popup?work.bottom-h-10:work.top+(work.bottom-work.top-h)/2;
+    if(!popup)restoreGeometry(x,y,w,h,work);
+    auto style=(popup?(WS_POPUP|WS_SYSMENU):WS_OVERLAPPEDWINDOW)|WS_CLIPCHILDREN;
+    auto window=CreateWindowExW(popup?WS_EX_TOOLWINDOW|WS_EX_TOPMOST:0,viewClass,L"顺序 Tasks",style,
+        x,y,w,h,nullptr,nullptr,instance,&v);
+    if(!window){v.window=nullptr;throw std::runtime_error("Cannot create window");}
+    applyWindowBrand(window);SetWindowPos(window,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
+    DWORD corner=2;DwmSetWindowAttribute(window,33,&corner,sizeof(corner));ShowWindow(window,popup?SW_SHOW:initialShow());SetTimer(window,4,15000,nullptr);UpdateWindow(window);
+}
+bool installTray(){
+    tray={};tray.cbSize=sizeof(tray);tray.hWnd=host;tray.uID=1;tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
+    tray.uCallbackMessage=trayMessage;if(!trayGlyph)trayGlyph=makeTrayGlyph();tray.hIcon=trayGlyph?trayGlyph:LoadIconW(nullptr,IDI_APPLICATION);
+    lstrcpynW(tray.szTip,L"Shunxu-Tasks",ARRAYSIZE(tray.szTip));
+    return Shell_NotifyIconW(NIM_ADD,&tray)!=FALSE;
+}
+LRESULT CALLBACK hostProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
+    try{
+        if(message==taskbarCreated&&taskbarCreated){trayReady=installTray();return 0;}
+        if(message==activateMessage){if(editor)SetForegroundWindow(editor);else if(!popupActive)showMain();return 0;}
+        if(message==WM_SETTINGCHANGE&&trayReady){auto icon=makeTrayGlyph();if(icon){auto old=trayGlyph;trayGlyph=icon;tray.hIcon=icon;Shell_NotifyIconW(NIM_MODIFY,&tray);if(old)DestroyIcon(old);}return 0;}
+        if(message==trayMessage){
+            if(popupActive||editor)return 0;
+            if(lp==WM_LBUTTONUP){if(trayView.window)DestroyWindow(trayView.window);else showView(trayView,true);}
+            else if(lp==WM_RBUTTONUP){
+                POINT p{};GetCursorPos(&p);
+                int cmd=themedMenu(w,p,{{1,tr(L"Open",L"Открыть")},{4,tr(L"Settings",L"Настройки")},{2,tr(L"Exit",L"Выход")}},true);
+                if(cmd==1){if(trayView.window)DestroyWindow(trayView.window);showMain();}else if(cmd==4){showView(mainView,false);navigate(mainView,Page::settings);}else if(cmd==2)shutdown();
+            }return 0;
+        }
+        if(message==WM_DESTROY){if(trayReady)Shell_NotifyIconW(NIM_DELETE,&tray);if(trayGlyph)DestroyIcon(trayGlyph);if(brandDark)DestroyIcon(brandDark);if(brandLight)DestroyIcon(brandLight);PostQuitMessage(0);return 0;}
+    }catch(...){error(mainView.window);return 0;}
+    return DefWindowProcW(w,message,wp,lp);
+}
+void registerClass(const wchar_t* name,WNDPROC procedure,HBRUSH background=nullptr){
+    WNDCLASSEXW c{sizeof(c)};c.hInstance=instance;c.lpfnWndProc=procedure;c.lpszClassName=name;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);c.hbrBackground=background;
+    if(!RegisterClassExW(&c))throw std::runtime_error("Cannot register window class");
+}
+struct LockGuard {~LockGuard(){if(lockFile!=INVALID_HANDLE_VALUE)CloseHandle(lockFile);}};
+void checkUi(bool value,const char* why){if(!value)throw std::runtime_error(why);}
+void verifyEditShortcuts(HWND field){
+    SetWindowTextW(field,L"тест слово");auto length=GetWindowTextLengthW(field);SendMessageW(field,EM_SETSEL,length,length);
+    SendMessageW(field,WM_CHAR,127,0);
+    wchar_t result[80]{};GetWindowTextW(field,result,80);checkUi(std::wstring(result)==L"тест ","Ctrl+Backspace word deletion");
+    SendMessageW(field,WM_CHAR,1,0);DWORD a=0,b=0;SendMessageW(field,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
+    checkUi(a==0&&b==5,"Ctrl+A selection");
+    SendMessageW(field,WM_CHAR,127,0);checkUi(GetWindowTextLengthW(field)==0,"Ctrl+Backspace selection deletion");
+}
+int uiSmoke(const std::filesystem::path& directory){
+    home=directory;database=directory/L"ui-smoke.sqlite3";std::filesystem::create_directories(directory);
+    if(std::filesystem::exists(database))throw std::runtime_error("UI test requires an isolated fresh database");
+    auto d=today();std::int64_t first{};
+    {Store db(database);for(int i=0;i<24;++i){auto id=db.add({0,"Reading "+std::to_string(i),d,Repeat::daily,0});if(i==0){first=id;db.mark(id,d,true);}}}
+    registerClass(viewClass,viewProc);registerClass(editorClass,editorProc);
+    auto redraw=[](View& v){checkUi(v.window!=nullptr,"Missing view");InvalidateRect(v.window,nullptr,FALSE);UpdateWindow(v.window);checkUi(v.target.Get()!=nullptr,"Render target not created");checkUi(!v.actions.empty(),"No actionable controls");checkUi(renderFailures==0,"Drawing exception");};
+    for(bool bright:{false,true}){
+        light=bright;ru=bright;
+        showView(mainView,false);redraw(mainView);checkUi(mainView.rows.size()==24,"Today records");
+        // Verify that a completion action retains the visible list position.
+        mainView.offset=100;redraw(mainView);float before=mainView.offset;
+        auto& actions=mainView.actions;auto mark=std::find_if(actions.begin(),actions.end(),[](auto& a){return a.rect.left>=79&&a.rect.left<=81&&a.rect.right-a.rect.left==22&&a.rect.top>=105&&a.rect.bottom>a.rect.top;});
+        checkUi(mark!=actions.end(),"No visible completion mark");auto change=mark->run;change();redraw(mainView);
+        checkUi(std::abs(before-mainView.offset)<1,"Completion changed scroll position");
+        navigate(mainView,Page::calendar);mainView.anchor=d;mainView.selected=d;
+        for(auto mode:{Mode::day,Mode::week,Mode::month,Mode::year}){mainView.mode=mode;mainView.offset=mainView.gridOffset=0;load(mainView);redraw(mainView);checkUi(!mainView.calendar.empty()&&mainView.rows.size()==24,"Calendar records");}
+        navigate(mainView,Page::search);checkUi(mainView.searchBox!=nullptr,"Search edit absent");verifyEditShortcuts(mainView.searchBox);SetWindowTextW(mainView.searchBox,L"Reading");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search returned no matches");
+        navigate(mainView,Page::settings);redraw(mainView);mainView.expanded=2;redraw(mainView);mainView.expanded=-1;
+        navigate(mainView,Page::today);createEvent(mainView,d);checkUi(editor!=nullptr,"Editor not created");verifyEditShortcuts(form.name);
+        InvalidateRect(editor,nullptr,FALSE);UpdateWindow(editor);checkUi(form.target.Get()!=nullptr&&!form.actions.empty()&&renderFailures==0,"Editor drawing");
+        form.panel=1;form.browse=monthStart(d);formResize(editor);UpdateWindow(editor);checkUi(form.actions.size()>=42&&renderFailures==0,"Date grid drawing");
+        form.panel=0;form.repeat=Repeat::weekly;formResize(editor);UpdateWindow(editor);checkUi(renderFailures==0,"Weekly editor drawing");
+        form.panel=2;formResize(editor);UpdateWindow(editor);checkUi(form.actions.size()>=9&&renderFailures==0,"Six recurrence choices");
+        auto carryOption=std::find_if(form.actions.begin(),form.actions.end(),[](auto& a){return inside(100,408,a.rect);});
+        checkUi(carryOption!=form.actions.end(),"Carry-forward choice visible");auto selectCarry=carryOption->run;selectCarry();UpdateWindow(editor);
+        checkUi(form.repeat==Repeat::until_done&&form.panel==0&&renderFailures==0,"Carry-forward editor selection");
+        DestroyWindow(editor);
+        showView(trayView,true);redraw(trayView);checkUi(trayView.rows.size()==24,"Tray records");
+        DestroyWindow(trayView.window);DestroyWindow(mainView.window);
+        checkUi(!mainView.window&&!trayView.window&&!factory.Get()&&!writing.Get()&&textFormats.empty(),"Graphics resources retained");
+    }
+    {Store db(database);checkUi(db.current(first,d).has_value(),"Test data lost");}
+    if(brandDark){DestroyIcon(brandDark);brandDark=nullptr;}if(brandLight){DestroyIcon(brandLight);brandLight=nullptr;}
+    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, tray and graphics release.\n";
+    return 0;
+}
+}
+int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int){
+    instance=h;struct ComLifetime{HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);~ComLifetime(){if(SUCCEEDED(hr))CoUninitialize();}} com;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    try{
+        int argc=0;auto args=CommandLineToArgvW(GetCommandLineW(),&argc);
+        bool test=args&&argc==3&&std::wstring(args[1])==L"--self-test";
+        bool uiTest=args&&argc==3&&std::wstring(args[1])==L"--ui-test";
+        std::filesystem::path testPath=(test||uiTest)?std::filesystem::path(args[2]):std::filesystem::path{};
+        bool background=args&&argc==2&&std::wstring(args[1])==L"--tray";
+        bool invalidArgs=argc>1&&!test&&!uiTest&&!background;
+        if(args)LocalFree(args);
+        if(invalidArgs)return 2;
+        if(uiTest){try{return uiSmoke(testPath);}catch(const std::exception& e){std::ofstream out(testPath/L"ui-result.txt");out<<e.what()<<'\n';return 3;}catch(...){return 4;}}
+        if(test){
+            graphics();{Store db(testPath/L"native-smoke.sqlite3");auto d=today();auto id=db.add({0,"Smoke",d,Repeat::once,0});db.mark(id,d,true);if(!db.day(d).front().done)return 2;db.erase(id);}
+            releaseGraphics();return 0;
+        }
+        std::wstring exe(32768,L'\0');DWORD n=GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size()));
+        if(!n||n>=exe.size())throw std::runtime_error("Cannot find executable");exe.resize(n);home=std::filesystem::path(exe).parent_path();
+        auto data=home/L"native-data";std::filesystem::create_directories(data);database=data/L"events.sqlite3";
+        auto key=std::filesystem::weakly_canonical(data).wstring();
+        LockGuard guard;lockFile=CreateFileW((data/L"instance.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(lockFile==INVALID_HANDLE_VALUE){
+            if(auto existing=FindWindowW(hostClass,key.c_str())){PostMessageW(existing,activateMessage,0,0);return 0;}throw std::runtime_error("Native data directory is busy");
+        }
+        {Store db(database);ru=db.preference("language")=="ru";light=db.preference("theme")=="LIGHT";closeToTray=db.preference("closeToTray")!="false";autostart=db.preference("autostart")=="true";wallpaperPresent=db.hasWallpaper();if(auto folder=db.preference("wallpaperFolder"))lastFolder=wide(*folder);auto week=db.preference("firstWeekday");if(week&&week->size()==1&&(*week)[0]>='0'&&(*week)[0]<='6')firstWeekday=(*week)[0]-'0';}
+        INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_DATE_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
+        registerClass(hostClass,hostProc);registerClass(viewClass,viewProc);registerClass(editorClass,editorProc,reinterpret_cast<HBRUSH>(COLOR_WINDOW+1));
+        host=CreateWindowExW(WS_EX_TOOLWINDOW,hostClass,key.c_str(),WS_POPUP,0,0,0,0,nullptr,nullptr,h,nullptr);
+        if(!host)throw std::runtime_error("Cannot create resident host");
+        taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");trayReady=installTray();
+        if(!background||!trayReady)showMain();
+        MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){if(editor&&(msg.hwnd==editor||IsChild(editor,msg.hwnd))&&msg.message==WM_KEYDOWN){
+            if(msg.wParam==VK_ESCAPE){DestroyWindow(editor);continue;}
+            if(msg.wParam==VK_RETURN){try{formSave(editor);}catch(...){error(editor);}continue;}
+        }TranslateMessage(&msg);DispatchMessageW(&msg);}
+        return 0;
+    }catch(...){error(nullptr);return 1;}
+}

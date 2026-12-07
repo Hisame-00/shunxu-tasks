@@ -1,0 +1,77 @@
+name: Windows verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure C++23
+        run: cmake -S . -B build -A x64
+      - name: Build native application
+        run: cmake --build build --config Release --parallel
+      - name: Core tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP ('shunxu-core-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Force $smoke | Out-Null
+          $p = Start-Process -FilePath 'build/Release/Shunxu-Tasks.exe' -ArgumentList @('--self-test', ('"' + $smoke + '"')) -PassThru
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'Native smoke timed out' }
+          if ($p.ExitCode -ne 0) { throw "Native smoke failed: $($p.ExitCode)" }
+      - name: Render UI smoke test (isolated data)
+        shell: pwsh
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP ('shunxu-ui-' + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Force $smoke | Out-Null
+          $p = Start-Process -FilePath 'build/Release/Shunxu-Tasks.exe' -ArgumentList @('--ui-test', ('"' + $smoke + '"')) -PassThru
+          if (-not $p.WaitForExit(45000)) { $p.Kill(); throw 'UI smoke timed out' }
+          if (Test-Path "$smoke/ui-result.txt") { Get-Content "$smoke/ui-result.txt"; New-Item -ItemType Directory -Force build/Testing/Temporary | Out-Null; Copy-Item "$smoke/ui-result.txt" build/Testing/Temporary/ }
+          if ($p.ExitCode -ne 0) { throw "UI smoke failed: $($p.ExitCode)" }
+      - name: Create clean portable and source archives
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix package
+          $exe = Get-Item package/Shunxu-Tasks.exe
+          if ($exe.VersionInfo.ProductVersion -ne '1.0.0-beta.1') { throw 'Incorrect executable version' }
+          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem "$vs/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $dumpbin) { throw 'dumpbin not found' }
+          & $dumpbin.FullName /dependents $exe.FullName | Set-Content package/DEPENDENCIES.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency inspection failed' }
+          if ((Get-Content package/DEPENDENCIES.txt -Raw) -match 'VCRUNTIME[0-9]+\.dll|MSVCP[0-9]+\.dll|jvm\.dll') { throw 'Unexpected dynamic runtime' }
+          Compress-Archive -Path package/* -DestinationPath Shunxu-Tasks-1.0.0-beta.1-windows-x64.zip
+          git archive --format=zip --prefix=Shunxu-Tasks-1.0.0-beta.1/ --output=Shunxu-Tasks-1.0.0-beta.1-source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          Get-FileHash Shunxu-Tasks-1.0.0-beta.1-*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-reports
+          path: build/Testing/Temporary/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shunxu-Tasks-1.0.0-beta.1-windows-x64
+          path: |
+            Shunxu-Tasks-1.0.0-beta.1-windows-x64.zip
+            SHA256SUMS.txt
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shunxu-Tasks-1.0.0-beta.1-source
+          path: |
+            Shunxu-Tasks-1.0.0-beta.1-source.zip
+            SHA256SUMS.txt
+          retention-days: 30
