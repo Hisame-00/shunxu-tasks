@@ -468,11 +468,11 @@ int uiSmoke(const std::filesystem::path& directory){
         checkUi(FindResourceW(instance,MAKEINTRESOURCEW(1),RT_GROUP_ICON)!=nullptr,"Missing embedded application icon");
         applyWindowBrand(mainView.window);
         auto big=SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0);
-        auto small=SendMessageW(mainView.window,WM_GETICON,ICON_SMALL,0);
-        checkUi(big&&small,"Application icons not loaded");
+        auto smallIconHandle=SendMessageW(mainView.window,WM_GETICON,ICON_SMALL,0);
+        checkUi(big&&smallIconHandle,"Application icons not loaded");
         light=!light;applyWindowBrand(mainView.window);
         checkUi(big==SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0)&&
-            small==SendMessageW(mainView.window,WM_GETICON,ICON_SMALL,0),"Application icon changed with theme");
+            smallIconHandle==SendMessageW(mainView.window,WM_GETICON,ICON_SMALL,0),"Application icon changed with theme");
         light=!light;applyWindowBrand(mainView.window);
         // Generate two tiny 24-bit BMP fixtures in memory; no personal files or old logos.
         auto imageBytes=[](unsigned width){
