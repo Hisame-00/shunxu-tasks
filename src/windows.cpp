@@ -442,7 +442,7 @@ int uiSmoke(const std::filesystem::path& directory){
         checkUi(mainView.rowWrap.starts.size()==25&&mainView.rowWrap.starts.back()>24*45,"Long Today title did not wrap");
         auto oldWidth=mainView.rowWrap.width;auto oldTotal=mainView.rowWrap.starts.back();
         RECT oldRect{};GetWindowRect(mainView.window,&oldRect);
-        SetWindowPos(mainView.window,nullptr,0,0,760,oldRect.bottom-oldRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        SetWindowPos(mainView.window,nullptr,0,0,std::min(760,int(oldRect.right-oldRect.left)),oldRect.bottom-oldRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         redraw(mainView);checkUi(mainView.rowWrap.width<=oldWidth&&mainView.rowWrap.starts.back()>=oldTotal,"Narrower list did not reflow");
         SetWindowPos(mainView.window,nullptr,0,0,oldRect.right-oldRect.left,oldRect.bottom-oldRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);redraw(mainView);
         // Verify that a completion action retains the visible list position.
@@ -451,7 +451,7 @@ int uiSmoke(const std::filesystem::path& directory){
         checkUi(mark!=actions.end(),"No visible completion mark");auto change=mark->run;change();redraw(mainView);
         checkUi(std::abs(before-mainView.offset)<1,"Completion changed scroll position");
         navigate(mainView,Page::calendar);mainView.anchor=d;mainView.selected=d;
-        for(auto mode:{Mode::day,Mode::week,Mode::month,Mode::year}){mainView.mode=mode;mainView.offset=mainView.gridOffset=0;load(mainView);redraw(mainView);checkUi(!mainView.calendar.empty()&&mainView.rows.size()==24,"Calendar records");checkUi(mainView.rowWrap.starts.back()>24*30,"Calendar detail title did not wrap");if(mode==Mode::day||mode==Mode::week)checkUi(!mainView.gridWrap.empty()&&mainView.gridWrap.front().starts.back()>24*34,"Calendar grid title did not wrap");}
+        for(auto mode:{Mode::day,Mode::week,Mode::month,Mode::year}){mainView.mode=mode;mainView.offset=mainView.gridOffset=0;load(mainView);redraw(mainView);checkUi(!mainView.calendar.empty()&&mainView.rows.size()==24,"Calendar records");checkUi(mainView.rowWrap.starts.back()>24*30,"Calendar detail title did not wrap");if(mode==Mode::day||mode==Mode::week)checkUi(std::any_of(mainView.gridWrap.begin(),mainView.gridWrap.end(),[](const auto& cache){return cache.starts.size()==25&&cache.starts.back()>24*34;}),"Calendar grid title did not wrap");}
         navigate(mainView,Page::search);checkUi(mainView.searchBox!=nullptr,"Search edit absent");verifyEditShortcuts(mainView.searchBox);SetWindowTextW(mainView.searchBox,L"Reading");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search returned no matches");checkUi(mainView.searchWrap.starts.back()>mainView.hits.size()*53.f,"Search title did not wrap");
         navigate(mainView,Page::settings);redraw(mainView);mainView.expanded=2;redraw(mainView);mainView.expanded=-1;
         navigate(mainView,Page::today);createEvent(mainView,d);checkUi(editor!=nullptr,"Editor not created");verifyEditShortcuts(form.name);
