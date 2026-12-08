@@ -35,13 +35,13 @@ std::optional<std::filesystem::path> fileDialog(HWND owner,bool save,const wchar
     of.lpstrDefExt=extension;of.lpstrInitialDir=dir.empty()?nullptr:dir.c_str();of.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
     if(save?GetSaveFileNameW(&of):GetOpenFileNameW(&of))return std::filesystem::path(buffer.data());return {};
 }
-ComPtr<IWICBitmapSource> decodeWallpaper(std::vector<unsigned char>& bytes){
+ComPtr<IWICBitmapSource> decodeWallpaper(std::vector<unsigned char>& bytes,UINT maxWidth=1600,UINT maxHeight=1000){
     ComPtr<IWICImagingFactory> wic;require(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(wic.GetAddressOf())));
     ComPtr<IWICStream> stream;require(wic->CreateStream(stream.GetAddressOf()));require(stream->InitializeFromMemory(bytes.data(),DWORD(bytes.size())));
     ComPtr<IWICBitmapDecoder> decoder;require(wic->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,decoder.GetAddressOf()));
     ComPtr<IWICBitmapFrameDecode> frame;require(decoder->GetFrame(0,frame.GetAddressOf()));UINT w=0,h=0;require(frame->GetSize(&w,&h));
     if(!w||!h||w>20000||h>20000||uint64_t(w)*h>100000000ull)throw std::runtime_error("Image exceeds limit");
-    float factor=std::min({1.f,1600.f/w,1000.f/h});
+    float factor=std::min({1.f,float(maxWidth)/w,float(maxHeight)/h});
     ComPtr<IWICBitmapScaler> scaler;require(wic->CreateBitmapScaler(scaler.GetAddressOf()));
     require(scaler->Initialize(frame.Get(),std::max(1u,UINT(w*factor)),std::max(1u,UINT(h*factor)),WICBitmapInterpolationModeFant));
     ComPtr<IWICFormatConverter> converter;require(wic->CreateFormatConverter(converter.GetAddressOf()));
@@ -49,11 +49,18 @@ ComPtr<IWICBitmapSource> decodeWallpaper(std::vector<unsigned char>& bytes){
     ComPtr<IWICBitmap> bitmap;require(wic->CreateBitmapFromSource(converter.Get(),WICBitmapCacheOnLoad,bitmap.GetAddressOf()));
     ComPtr<IWICBitmapSource> result;require(bitmap.As(&result));return result;
 }
+// Each render target owns its bitmap. Drop both caches on any shared background or theme change.
+void invalidateWallpapers(){
+    for(auto* v:{&mainView,&trayView}){
+        v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;
+        if(v->window)InvalidateRect(v->window,nullptr,FALSE);
+    }
+}
 void drawWallpaper(View& v,Paint& p){
     if(!wallpaperPresent)return;
     if(!v.wallpaperAttempted){
         v.wallpaperAttempted=true;
-        try{Store db(database);auto bytes=db.wallpaper();if(!bytes.empty()){auto image=decodeWallpaper(bytes);
+        try{Store db(database);auto bytes=db.wallpaper();if(!bytes.empty()){auto image=decodeWallpaper(bytes,v.popup?800u:1600u,v.popup?800u:1000u);
             UINT iw=0,ih=0;require(image->GetSize(&iw,&ih));double low=1,high=0;
             for(UINT y=0;y<ih;y+=std::max(1u,ih/32))for(UINT x=0;x<iw;x+=std::max(1u,iw/32)){
                 WICRect r{INT(x),INT(y),1,1};BYTE b[4]{};if(SUCCEEDED(image->CopyPixels(&r,4,4,b))){
@@ -65,11 +72,11 @@ void drawWallpaper(View& v,Paint& p){
             require(v.target->CreateBitmapFromWicBitmap(image.Get(),nullptr,v.wallpaperBitmap.GetAddressOf()));}}catch(...){}
     }
     if(!v.wallpaperBitmap)return;
-    auto size=logical(v),image=v.wallpaperBitmap->GetSize();float w=size.width-58,h=size.height;
+    auto size=logical(v),image=v.wallpaperBitmap->GetSize();float x=v.popup?0.f:58.f,w=size.width-x,h=size.height;
     if(w<=0||h<=0)return;
     float zoom=std::max(w/image.width,h/image.height),cw=w/zoom,ch=h/zoom;
     auto source=D2D1::RectF((image.width-cw)/2,(image.height-ch)/2,(image.width+cw)/2,(image.height+ch)/2);
-    auto dest=D2D1::RectF(58,0,size.width,size.height);
+    auto dest=D2D1::RectF(x,0,size.width,size.height);
     p.rt->DrawBitmap(v.wallpaperBitmap.Get(),dest,1,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,source);
     p.fill(dest,light?D2D1::ColorF(1,1,1,v.wallpaperShade):D2D1::ColorF(0,0,0,v.wallpaperShade));
 }
@@ -116,7 +123,13 @@ void openBackups(View& v){
 void readSettings(){
     Store db(database);ru=db.preference("language")=="ru";light=db.preference("theme")=="LIGHT";closeToTray=db.preference("closeToTray")!="false";
     autostart=db.preference("autostart")=="true";wallpaperPresent=db.hasWallpaper();firstWeekday=0;
+    lastFolder=wide(db.preference("wallpaperFolder").value_or(""));
+    invalidateWallpapers();
     if(auto week=db.preference("firstWeekday");week&&week->size()==1&&(*week)[0]>='0'&&(*week)[0]<='6')firstWeekday=(*week)[0]-'0';
+}
+void resetPreferences(){
+    Store db(database);db.preference("theme","DARK");db.preference("language","en");db.preference("closeToTray","true");
+    db.preference("firstWeekday","0");db.preference("autostart","false");db.preference("wallpaperFolder","");db.wallpaper({});
 }
 void applyWindowBrand(HWND w);
 void restoreBackup(View& v){
@@ -128,7 +141,7 @@ void restoreBackup(View& v){
     auto safety=folder/(L"before-restore-"+wide(std::to_string(stamp))+L".sqlite3");
     {Store db(database);db.backup(safety);db.restore(*file);}
     readSettings();if(auto current=mainView.window)applyWindowBrand(current);if(trayView.window)applyWindowBrand(trayView.window);
-    v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;refresh();navigate(v,Page::settings);
+    refresh();navigate(v,Page::settings);
     changeStartup(autostart);
 }
 

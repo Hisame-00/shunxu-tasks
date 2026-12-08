@@ -5,7 +5,7 @@ auto muted(){return color(0xa7a7a7,0x666666);}
 D2D1_COLOR_F glass(){return light?D2D1::ColorF(250.f/255,250.f/255,250.f/255,.62f):D2D1::ColorF(22.f/255,22.f/255,22.f/255,.58f);}
 D2D1_COLOR_F glassEdge(){return light?D2D1::ColorF(60.f/255,60.f/255,60.f/255,.22f):D2D1::ColorF(235.f/255,235.f/255,235.f/255,.22f);}
 D2D1_COLOR_F glassSelection(){return light?D2D1::ColorF(220.f/255,220.f/255,220.f/255,.72f):D2D1::ColorF(55.f/255,55.f/255,55.f/255,.68f);}
-D2D1_COLOR_F secondary(const View& v){if(wallpaperPresent&&!v.popup){auto ink=fg();ink.a=.92f;return ink;}return muted();}
+D2D1_COLOR_F secondary(const View& v){if(v.wallpaperBitmap){auto ink=fg();ink.a=.92f;return ink;}return muted();}
 auto surface(){return color(0x292929,0xeeeeee);}
 auto selectedColor(){return color(0x383838,0xdddddd);}
 auto accent(){return color(0xbbbbbb,0x666666);}
@@ -104,7 +104,7 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
     v.scrollLimit=std::max(0.f,float(v.rows.size())*height-visible);clamp(v);
     if(visible<=0)return;
     p.rt->PushAxisAlignedClip(D2D1::RectF(l,y,w-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
-    if(v.rows.empty())p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l,y,w-20,y+28),15,muted());
+    if(v.rows.empty())p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l,y,w-20,y+28),15,secondary(v));
     for(std::size_t i=std::size_t(v.offset/height);i<v.rows.size();++i){
         float yy=y+float(i)*height-v.offset;if(yy>=bottom)break;
         auto& row=v.rows[i];auto r=D2D1::RectF(l,yy+(height-22)/2,l+22,yy+(height+22)/2);
@@ -130,7 +130,7 @@ void drawToday(View& v,Paint& p){
         p.fill(D2D1::RectF(l,51,l+112,54),lineColor(),2);
         if(percent)p.fill(D2D1::RectF(l,51,l+112.f*percent/100,54),accent(),2);
         }
-        p.text(std::to_wstring(percent)+L"%",D2D1::RectF(l+123,42,l+190,64),13,muted());
+        p.text(std::to_wstring(percent)+L"%",D2D1::RectF(l+123,42,l+190,64),13,secondary(v));
     }
     p.text(dateLabel(v.date),D2D1::RectF(l,v.rows.empty()&&!v.popup?56.f:65.f,z.width-22,v.rows.empty()&&!v.popup?80.f:88.f),14,secondary(v));
     if(!v.popup)button(v,p,addRect(v),L"+",[&v]{createEvent(v,today());},true,false,20);
@@ -288,20 +288,20 @@ void drawSettings(View& v,Paint& p){
     button(v,p,D2D1::RectF(x+126,y,right,y+32),tr(L"Apply",L"Применить"),[&v]{
         if(v.draftAuto!=autostart)changeStartup(v.draftAuto);
         Store db(database);db.preference("autostart",v.draftAuto?"true":"false");autostart=v.draftAuto;
-        if(v.wallpaperChanged){db.wallpaper(v.newWallpaper);wallpaperPresent=v.draftWallpaper;v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;}
+        if(v.wallpaperChanged){db.wallpaper(v.newWallpaper);wallpaperPresent=db.hasWallpaper();}
         db.preference("theme",v.draftLight?"LIGHT":"DARK");db.preference("language",v.draftRu?"ru":"en");db.preference("closeToTray",v.draftTray?"true":"false");db.preference("firstWeekday",std::to_string(v.draftWeek));
-        if(light!=v.draftLight){v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;}light=v.draftLight;ru=v.draftRu;closeToTray=v.draftTray;firstWeekday=v.draftWeek;
+        if(v.wallpaperChanged||light!=v.draftLight)invalidateWallpapers();light=v.draftLight;ru=v.draftRu;closeToTray=v.draftTray;firstWeekday=v.draftWeek;
         applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);
         refresh();navigate(v,Page::settings);
     },true);
     p.rt->PopAxisAlignedClip();for(std::size_t i=startActions;i<v.actions.size();++i){auto& clipped=v.actions[i].rect;clipped.top=std::max(clipped.top,65.f);clipped.bottom=std::min(clipped.bottom,z.height-55);}
     v.scrollLimit=std::max(0.f,y+v.offset+50-(z.height-55));clamp(v);
     scrollbar(v,p,65,z.height-55,z.height-120+v.scrollLimit,v.offset);
-    auto about=fg();about.a=.45f;p.text(L"Shunxu-Tasks · 1.0 Beta 1",D2D1::RectF(l,z.height-23,right,z.height-9),11,about);
+    auto about=fg();about.a=.45f;p.text(L"Shunxu-Tasks · 1.0 Beta 2",D2D1::RectF(l,z.height-23,right,z.height-9),11,about);
     button(v,p,D2D1::RectF(l+130,z.height-45,l+250,z.height-13),tr(L"License",L"Лицензия"),[&v]{showLicense(v.window);},true,false,14);
     button(v,p,D2D1::RectF(z.width-180,z.height-45,z.width-20,z.height-13),tr(L"Reset settings",L"Сбросить настройки"),[&v]{
         if(!confirm(v.window,tr(L"Reset settings?",L"Сбросить настройки?")))return;
-        changeStartup(false);{Store db(database);db.preference("theme","DARK");db.preference("language","en");db.preference("closeToTray","true");db.preference("firstWeekday","0");db.preference("autostart","false");db.wallpaper({});}
-        readSettings();applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;refresh();navigate(v,Page::settings);
+        changeStartup(false);resetPreferences();
+        readSettings();applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);refresh();navigate(v,Page::settings);
     },true,false,14);
 }

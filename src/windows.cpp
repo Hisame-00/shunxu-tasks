@@ -241,7 +241,7 @@ void paint(View& v){
         if(i==2)p.line(cx-6,14,cx+6,14,c,1.3f);
     }
     rt->SetTransform(D2D1::Matrix3x2F::Translation(0,28));
-    if(!v.popup){drawWallpaper(v,p);drawNavigation(v,p);}
+    drawWallpaper(v,p);if(!v.popup)drawNavigation(v,p);
     if(v.popup||v.page==Page::today)drawToday(v,p);
     else if(v.page==Page::calendar)drawCalendar(v,p);
     else if(v.page==Page::search)drawSearch(v,p);
@@ -447,12 +447,39 @@ int uiSmoke(const std::filesystem::path& directory){
         checkUi(form.repeat==Repeat::until_done&&form.panel==0&&renderFailures==0,"Carry-forward editor selection");
         DestroyWindow(editor);
         showView(trayView,true);redraw(trayView);checkUi(trayView.rows.size()==24,"Tray records");
+        // Use the existing embedded PNG as a synthetic wallpaper; never read user files.
+        auto imageBytes=[](int id){
+            auto r=FindResourceW(instance,MAKEINTRESOURCEW(id),RT_RCDATA);
+            checkUi(r!=nullptr,"Wallpaper test resource missing");
+            auto data=static_cast<const unsigned char*>(LockResource(LoadResource(instance,r)));
+            auto n=SizeofResource(instance,r);checkUi(data&&n,"Wallpaper test resource empty");
+            return std::vector<unsigned char>(data,data+n);
+        };
+        auto setWallpaper=[&](int id){
+            {Store db(database);db.wallpaper(imageBytes(id));db.preference("theme",bright?"LIGHT":"DARK");db.preference("language",bright?"ru":"en");db.preference("wallpaperFolder","test-folder");}
+            readSettings();redraw(mainView);redraw(trayView);
+            checkUi(mainView.wallpaperBitmap.Get()&&trayView.wallpaperBitmap.Get(),"Shared wallpaper not rendered");
+            auto pixels=trayView.wallpaperBitmap->GetPixelSize();
+            checkUi(pixels.width<=800&&pixels.height<=800,"Tray wallpaper exceeds cache limit");
+        };
+        setWallpaper(101);setWallpaper(102);
+        DestroyWindow(trayView.window);
+        checkUi(!trayView.wallpaperBitmap.Get()&&!trayView.wallpaperAttempted,"Tray wallpaper retained after close");
+        showView(trayView,true);redraw(trayView);checkUi(trayView.wallpaperBitmap.Get()!=nullptr,"Tray wallpaper missing after reopen");
+        {Store db(database);db.preference("theme",bright?"DARK":"LIGHT");}
+        readSettings();redraw(mainView);redraw(trayView);
+        checkUi(mainView.wallpaperBitmap.Get()&&trayView.wallpaperBitmap.Get(),"Wallpaper missing after theme change");
+        {Store db(database);db.wallpaper({});}
+        readSettings();redraw(mainView);redraw(trayView);
+        checkUi(!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Removed wallpaper retained");
+        setWallpaper(101);resetPreferences();readSettings();redraw(mainView);redraw(trayView);
+        checkUi(lastFolder.empty()&&!wallpaperPresent&&!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Reset retained wallpaper or folder");
         DestroyWindow(trayView.window);DestroyWindow(mainView.window);
         checkUi(!mainView.window&&!trayView.window&&!factory.Get()&&!writing.Get()&&textFormats.empty(),"Graphics resources retained");
     }
     {Store db(database);checkUi(db.current(first,d).has_value(),"Test data lost");}
     if(brandDark){DestroyIcon(brandDark);brandDark=nullptr;}if(brandLight){DestroyIcon(brandLight);brandLight=nullptr;}
-    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, tray and graphics release.\n";
+    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, shared tray wallpaper, theme change, removal, reset and graphics release.\n";
     return 0;
 }
 }
@@ -482,7 +509,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int){
         if(lockFile==INVALID_HANDLE_VALUE){
             if(auto existing=FindWindowW(hostClass,key.c_str())){PostMessageW(existing,activateMessage,0,0);return 0;}throw std::runtime_error("Native data directory is busy");
         }
-        {Store db(database);ru=db.preference("language")=="ru";light=db.preference("theme")=="LIGHT";closeToTray=db.preference("closeToTray")!="false";autostart=db.preference("autostart")=="true";wallpaperPresent=db.hasWallpaper();if(auto folder=db.preference("wallpaperFolder"))lastFolder=wide(*folder);auto week=db.preference("firstWeekday");if(week&&week->size()==1&&(*week)[0]>='0'&&(*week)[0]<='6')firstWeekday=(*week)[0]-'0';}
+        readSettings();
         INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_DATE_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
         registerClass(hostClass,hostProc);registerClass(viewClass,viewProc);registerClass(editorClass,editorProc,reinterpret_cast<HBRUSH>(COLOR_WINDOW+1));
         host=CreateWindowExW(WS_EX_TOOLWINDOW,hostClass,key.c_str(),WS_POPUP,0,0,0,0,nullptr,nullptr,h,nullptr);

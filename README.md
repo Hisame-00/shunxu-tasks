@@ -6,7 +6,7 @@ No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.0.0-beta.1**
+**Version 1.0.0-beta.2**
 
 ## Features
 
@@ -14,7 +14,7 @@ English and Russian languages. Light and dark themes.
 - Daily, weekly, monthly and yearly recurrence, until completed, or no repeat.
 - Tasks that carry forward until completed; undoing completion resumes them.
 - Independent completion for each date; historical versions preserved when editing.
-- Compact editor, custom wallpaper, persistent tray and optional Windows autostart.
+- Compact editor, shared custom wallpaper in the main window and tray popup, persistent tray and optional Windows autostart.
 - Local database and manual backups.
 
 ## System requirements
