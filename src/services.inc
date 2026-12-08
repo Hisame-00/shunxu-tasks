@@ -157,22 +157,17 @@ HICON makeTrayGlyph(){
     for(int y:{3,8,13}){dot(1,y);dot(2,y+1);dot(3,y);dot(4,y-1);dot(5,y-2);for(int x=8;x<15;++x)dot(x,y);}
     return CreateIcon(instance,16,16,1,1,mask.data(),pixels.data());
 }
-HICON makeBrand(bool bright){
-    try{
-        auto resource=FindResourceW(instance,MAKEINTRESOURCEW(bright?101:102),RT_RCDATA);
-        if(!resource)return nullptr;auto data=static_cast<const unsigned char*>(LockResource(LoadResource(instance,resource)));auto size=SizeofResource(instance,resource);
-        if(!data||!size)return nullptr;
-        std::vector<unsigned char> bytes(data,data+size);auto image=decodeWallpaper(bytes);UINT w=0,h=0;require(image->GetSize(&w,&h));
-        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=LONG(w);info.bmiHeader.biHeight=-LONG(h);info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-        void* bits=nullptr;auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&bits,nullptr,0);
-        if(!bitmap)return nullptr;
-        auto hr=image->CopyPixels(nullptr,w*4,w*h*4,static_cast<BYTE*>(bits));if(FAILED(hr)){DeleteObject(bitmap);return nullptr;}
-        std::vector<BYTE> mask(((w+15)/16)*2*h,0);auto mono=CreateBitmap(int(w),int(h),1,1,mask.data());if(!mono){DeleteObject(bitmap);return nullptr;}
-        ICONINFO ii{};ii.fIcon=TRUE;ii.hbmColor=bitmap;ii.hbmMask=mono;auto result=CreateIconIndirect(&ii);DeleteObject(bitmap);DeleteObject(mono);return result;
-    }catch(...){return nullptr;}
-}
+// Use the same embedded multi-resolution ICO for both application themes.
 void applyWindowBrand(HWND w){
     int dark=light?0:1;DwmSetWindowAttribute(w,20,&dark,sizeof(dark));
-    auto& icon=light?brandLight:brandDark;if(!icon)icon=makeBrand(light);
-    if(icon){SendMessageW(w,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(icon));SendMessageW(w,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(icon));}
+    if(!brandLarge)brandLarge=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(1),IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON),0));
+    if(!brandSmall)brandSmall=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(1),IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0));
+    if(brandSmall)SendMessageW(w,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(brandSmall));
+    if(brandLarge)SendMessageW(w,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(brandLarge));
+}
+void releaseBrand(){
+    if(brandLarge){DestroyIcon(brandLarge);brandLarge=nullptr;}
+    if(brandSmall){DestroyIcon(brandSmall);brandSmall=nullptr;}
 }

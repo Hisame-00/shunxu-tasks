@@ -40,7 +40,7 @@ bool trayReady=false,light=false,ru=false,closeToTray=true;
 bool popupActive=false;
 int renderFailures=0;
 UINT taskbarCreated{};
-HICON trayGlyph{},brandDark{},brandLight{};
+HICON trayGlyph{},brandLarge{},brandSmall{};
 int firstWeekday=0;
 bool autostart=false,wallpaperPresent=false;
 std::filesystem::path lastFolder;
@@ -410,13 +410,13 @@ LRESULT CALLBACK hostProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
                 if(cmd==1){if(trayView.window)DestroyWindow(trayView.window);showMain();}else if(cmd==4){showView(mainView,false);navigate(mainView,Page::settings);}else if(cmd==2)shutdown();
             }return 0;
         }
-        if(message==WM_DESTROY){if(trayReady)Shell_NotifyIconW(NIM_DELETE,&tray);if(trayGlyph)DestroyIcon(trayGlyph);if(brandDark)DestroyIcon(brandDark);if(brandLight)DestroyIcon(brandLight);PostQuitMessage(0);return 0;}
+        if(message==WM_DESTROY){if(trayReady)Shell_NotifyIconW(NIM_DELETE,&tray);if(trayGlyph)DestroyIcon(trayGlyph);releaseBrand();PostQuitMessage(0);return 0;}
     }catch(...){error(mainView.window);return 0;}
     return DefWindowProcW(w,message,wp,lp);
 }
 void registerClass(const wchar_t* name,WNDPROC procedure,HBRUSH background=nullptr){
     WNDCLASSEXW c{sizeof(c)};c.hInstance=instance;c.lpfnWndProc=procedure;c.lpszClassName=name;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);c.hbrBackground=background;
+    c.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));if(!c.hIcon)c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);c.hbrBackground=background;
     if(!RegisterClassExW(&c))throw std::runtime_error("Cannot register window class");
 }
 struct LockGuard {~LockGuard(){if(lockFile!=INVALID_HANDLE_VALUE)CloseHandle(lockFile);}};
@@ -464,27 +464,39 @@ int uiSmoke(const std::filesystem::path& directory){
         checkUi(form.repeat==Repeat::until_done&&form.panel==0&&renderFailures==0,"Carry-forward editor selection");
         DestroyWindow(editor);
         showView(trayView,true);redraw(trayView);checkUi(trayView.rows.size()==24,"Tray records");checkUi(trayView.rowWrap.starts.back()>24*31,"Tray title did not wrap");
-        // Verify the live window icons; Start pins use the fixed executable resource.
-        applyWindowBrand(mainView.window);auto originalIcon=SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0);
-        light=!light;applyWindowBrand(mainView.window);auto changedIcon=SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0);
-        checkUi(originalIcon&&changedIcon&&originalIcon!=changedIcon,"Live window icon did not follow theme");
+        // Both themes must use the same icon resource and the same live icon handles.
+        checkUi(FindResourceW(instance,MAKEINTRESOURCEW(1),RT_GROUP_ICON)!=nullptr,"Missing embedded application icon");
+        applyWindowBrand(mainView.window);
+        auto big=SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0);
+        auto small=SendMessageW(mainView.window,WM_GETICON,ICON_SMALL,0);
+        checkUi(big&&small,"Application icons not loaded");
         light=!light;applyWindowBrand(mainView.window);
-        // Use the existing embedded PNG as a synthetic wallpaper; never read user files.
-        auto imageBytes=[](int id){
-            auto r=FindResourceW(instance,MAKEINTRESOURCEW(id),RT_RCDATA);
-            checkUi(r!=nullptr,"Wallpaper test resource missing");
-            auto data=static_cast<const unsigned char*>(LockResource(LoadResource(instance,r)));
-            auto n=SizeofResource(instance,r);checkUi(data&&n,"Wallpaper test resource empty");
-            return std::vector<unsigned char>(data,data+n);
+        checkUi(big==SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0)&&
+            small==SendMessageW(mainView.window,WM_GETICON,ICON_SMALL,0),"Application icon changed with theme");
+        light=!light;applyWindowBrand(mainView.window);
+        // Generate two tiny 24-bit BMP fixtures in memory; no personal files or old logos.
+        auto imageBytes=[](unsigned width){
+            constexpr unsigned height=2,offset=54;
+            unsigned stride=(width*3+3)&~3u, size=offset+stride*height;
+            std::vector<unsigned char> bytes(size,0);
+            auto put=[&](unsigned pos,unsigned value,unsigned count){
+                for(unsigned i=0;i<count;++i)bytes[pos+i]=static_cast<unsigned char>(value>>(i*8));
+            };
+            bytes[0]='B';bytes[1]='M';put(2,size,4);put(10,offset,4);put(14,40,4);
+            put(18,width,4);put(22,height,4);put(26,1,2);put(28,24,2);put(34,stride*height,4);
+            for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
+                auto i=offset+y*stride+x*3;bytes[i]=static_cast<unsigned char>(width*40);bytes[i+1]=80;bytes[i+2]=180;
+            }
+            return bytes;
         };
-        auto setWallpaper=[&](int id){
-            {Store db(database);db.wallpaper(imageBytes(id));db.preference("theme",bright?"LIGHT":"DARK");db.preference("language",bright?"ru":"en");db.preference("wallpaperFolder","test-folder");}
+        auto setWallpaper=[&](unsigned width){
+            {Store db(database);db.wallpaper(imageBytes(width));db.preference("theme",bright?"LIGHT":"DARK");db.preference("language",bright?"ru":"en");db.preference("wallpaperFolder","test-folder");}
             readSettings();redraw(mainView);redraw(trayView);
             checkUi(mainView.wallpaperBitmap.Get()&&trayView.wallpaperBitmap.Get(),"Shared wallpaper not rendered");
-            auto pixels=trayView.wallpaperBitmap->GetPixelSize();
-            checkUi(pixels.width<=800&&pixels.height<=800,"Tray wallpaper exceeds cache limit");
+            auto mainPixels=mainView.wallpaperBitmap->GetPixelSize(),trayPixels=trayView.wallpaperBitmap->GetPixelSize();
+            checkUi(mainPixels.width==width&&mainPixels.height==2&&trayPixels.width==width&&trayPixels.height==2,"Wallpaper replacement not synchronized");
         };
-        setWallpaper(101);setWallpaper(102);
+        setWallpaper(2);setWallpaper(3);
         DestroyWindow(trayView.window);
         checkUi(!trayView.wallpaperBitmap.Get()&&!trayView.wallpaperAttempted,"Tray wallpaper retained after close");
         showView(trayView,true);redraw(trayView);checkUi(trayView.wallpaperBitmap.Get()!=nullptr,"Tray wallpaper missing after reopen");
@@ -494,14 +506,14 @@ int uiSmoke(const std::filesystem::path& directory){
         {Store db(database);db.wallpaper({});}
         readSettings();redraw(mainView);redraw(trayView);
         checkUi(!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Removed wallpaper retained");
-        setWallpaper(101);resetPreferences();readSettings();redraw(mainView);redraw(trayView);
+        setWallpaper(2);resetPreferences();readSettings();redraw(mainView);redraw(trayView);
         checkUi(lastFolder.empty()&&!wallpaperPresent&&!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Reset retained wallpaper or folder");
         DestroyWindow(trayView.window);DestroyWindow(mainView.window);
         checkUi(!mainView.window&&!trayView.window&&!factory.Get()&&!writing.Get()&&textFormats.empty(),"Graphics resources retained");
     }
     {Store db(database);checkUi(db.current(first,d).has_value(),"Test data lost");}
-    if(brandDark){DestroyIcon(brandDark);brandDark=nullptr;}if(brandLight){DestroyIcon(brandLight);brandLight=nullptr;}
-    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, wrapped event titles, live window icons, shared tray wallpaper, theme change, removal, reset and graphics release.\n";
+    releaseBrand();
+    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, wrapped event titles, theme-independent application icon, shared tray wallpaper, theme change, removal, reset and graphics release.\n";
     return 0;
 }
 }

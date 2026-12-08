@@ -1,12 +1,14 @@
 # Shunxu-Tasks (顺序)
 
+<img src="assets/brand/logo.png" alt="Shunxu-Tasks logo" width="96">
+
 Minimalist, portable, offline task organizer for Windows.
 
 No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.0.0-beta.3**
+**Version 1.0.0-beta.4**
 
 ## Features
 
@@ -79,4 +81,4 @@ See [LICENSE](LICENSE), [NOTICE](NOTICE) and [distribution notes](docs/distribut
 
 Copyright © 2026 Hisame-00.
 
-The running window icon follows the selected theme. Windows Start and Explorer use the fixed executable icon.
+The application uses one neutral logo in both themes. The system tray glyph adapts to the Windows theme.

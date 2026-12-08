@@ -1,5 +1,5 @@
 # Verification
-C++23 core tests cover date validation, monthly/yearly skipped dates, weekly masks, per-date marks, history, conflict rejection, deletion/cascade, backups, restore and corruption rejection. Windows smoke checks initialize the graphics stack and isolated database. UI smoke checks both themes, four calendar modes, search, settings, editor, keyboard editing shortcuts, completion/scroll retention, multiline event titles in Today, calendar, search and tray, live window icon changes, tray, shared wallpaper in both windows, wallpaper replacement/removal, theme changes, reset of the saved wallpaper folder and graphics release.
+C++23 core tests cover date validation, monthly/yearly skipped dates, weekly masks, per-date marks, history, conflict rejection, deletion/cascade, backups, restore and corruption rejection. Windows smoke checks initialize the graphics stack and isolated database. UI smoke checks both themes, four calendar modes, search, settings, editor, keyboard editing shortcuts, completion/scroll retention, multiline event titles in Today, calendar, search and tray, theme-independent application icon, tray, shared wallpaper in both windows, wallpaper replacement/removal, theme changes, reset of the saved wallpaper folder and graphics release.
 
 Manual acceptance before public release: Windows 11 at 100% and elevated DPI; open/close/relaunch, tray interaction, all recurrence rules and history, backup recovery, wallpaper selection, autostart toggle, memory in main/tray/idle, and clean unzip on a second Windows system. No automated test establishes pixel-perfect screenshots or actual memory use on every device. The visual layout is intentionally kept stable.
 
@@ -8,4 +8,4 @@ Schema-3 fixture tests verify an existing native database and old backup migrate
 
 The executable smoke test checks the embedded LICENSE and NOTICE text and the presence of the license dialog resource. Manually open Settings → License, check scrolling and closing the dialog, and confirm the standalone executable runs from a writable folder.
 
-Windows Start pins and Explorer use the fixed embedded executable icon; the running window icon follows the application theme. No shortcuts or shell icon caches are modified.
+The executable and running windows use the same neutral embedded icon in both themes. The functional tray glyph adapts to the Windows theme. Windows may cache icons for existing pins; no shortcuts or shell icon caches are modified. Wallpaper smoke fixtures are generated in memory.
