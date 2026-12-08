@@ -157,6 +157,43 @@ HICON makeTrayGlyph(){
     for(int y:{3,8,13}){dot(1,y);dot(2,y+1);dot(3,y);dot(4,y-1);dot(5,y-2);for(int x=8;x<15;++x)dot(x,y);}
     return CreateIcon(instance,16,16,1,1,mask.data(),pixels.data());
 }
+// A stable, version-independent identity for each portable data directory.
+// Hash locally; no machine identifier, persistent registry entry or network access.
+std::wstring portableTaskbarId(std::wstring folder){
+    int n=LCMapStringEx(LOCALE_NAME_INVARIANT,LCMAP_LOWERCASE,folder.data(),int(folder.size()),nullptr,0,nullptr,nullptr,0);
+    if(n>0){std::wstring lower(std::size_t(n),L'\0');if(LCMapStringEx(LOCALE_NAME_INVARIANT,LCMAP_LOWERCASE,folder.data(),int(folder.size()),lower.data(),n,nullptr,nullptr,0)>0)folder=std::move(lower);}
+    uint64_t hash=14695981039346656037ull;
+    for(wchar_t c:folder){hash^=uint64_t(c);hash*=1099511628211ull;}
+    wchar_t suffix[17]{};swprintf_s(suffix,17,L"%016llx",static_cast<unsigned long long>(hash));
+    return std::wstring(L"Hisame00.ShunxuTasks.Portable.")+suffix;
+}
+std::wstring modulePath(){
+    std::wstring path(32768,L'\0');DWORD n=GetModuleFileNameW(nullptr,path.data(),DWORD(path.size()));
+    if(!n||n>=path.size())throw std::runtime_error("Cannot find executable");
+    path.resize(n);return path;
+}
+HRESULT setShellString(IPropertyStore* store,REFPROPERTYKEY key,const std::wstring& text){
+    PROPVARIANT value{};auto hr=InitPropVariantFromString(text.c_str(),&value);
+    if(SUCCEEDED(hr))hr=store->SetValue(key,value);
+    PropVariantClear(&value);return hr;
+}
+bool applyTaskbarIdentity(HWND w){
+    if(executablePath.empty()||taskbarId.empty())return false;
+    ComPtr<IPropertyStore> store;
+    if(FAILED(SHGetPropertyStoreForWindow(w,IID_PPV_ARGS(store.GetAddressOf()))))return false;
+    // Set relaunch properties before AppUserModelID, which triggers the shell refresh.
+    if(FAILED(setShellString(store.Get(),PKEY_AppUserModel_RelaunchCommand,L"\""+executablePath+L"\"")))return false;
+    if(FAILED(setShellString(store.Get(),PKEY_AppUserModel_RelaunchDisplayNameResource,L"@"+executablePath+L",-106")))return false;
+    if(FAILED(setShellString(store.Get(),PKEY_AppUserModel_RelaunchIconResource,executablePath+L",-1")))return false;
+    return SUCCEEDED(setShellString(store.Get(),PKEY_AppUserModel_ID,taskbarId));
+}
+void clearTaskbarIdentity(HWND w){
+    ComPtr<IPropertyStore> store;
+    if(FAILED(SHGetPropertyStoreForWindow(w,IID_PPV_ARGS(store.GetAddressOf()))))return;
+    PROPVARIANT empty{};
+    for(auto key:{PKEY_AppUserModel_RelaunchCommand,PKEY_AppUserModel_RelaunchDisplayNameResource,PKEY_AppUserModel_RelaunchIconResource,PKEY_AppUserModel_ID})
+        store->SetValue(key,empty);
+}
 // Use the same embedded multi-resolution ICO for both application themes.
 void applyWindowBrand(HWND w){
     int dark=light?0:1;DwmSetWindowAttribute(w,20,&dark,sizeof(dark));

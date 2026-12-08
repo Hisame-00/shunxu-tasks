@@ -2,6 +2,9 @@
 #include "store.hpp"
 #include <windows.h>
 #include <shellapi.h>
+#include <propsys.h>
+#include <propkey.h>
+#include <propvarutil.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
@@ -35,6 +38,7 @@ HINSTANCE instance;
 HWND host=nullptr,editor=nullptr;
 HANDLE lockFile=INVALID_HANDLE_VALUE;
 std::filesystem::path home,database;
+std::wstring executablePath,taskbarId;
 NOTIFYICONDATAW tray{};
 bool trayReady=false,light=false,ru=false,closeToTray=true;
 bool popupActive=false;
@@ -367,6 +371,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             SetDCBrushColor(dc,light?RGB(244,244,244):RGB(31,31,31));return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }break;
         case WM_CLOSE:if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
+        case WM_DESTROY:if(!v->popup)clearTaskbarIdentity(w);break;
         case WM_NCDESTROY:KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
         }
     }catch(...){if(message!=WM_PAINT)error(w);return 0;}
@@ -387,7 +392,7 @@ void showView(View& v,bool popup){
     auto window=CreateWindowExW(popup?WS_EX_TOOLWINDOW|WS_EX_TOPMOST:0,viewClass,L"顺序 Tasks",style,
         x,y,w,h,nullptr,nullptr,instance,&v);
     if(!window){v.window=nullptr;throw std::runtime_error("Cannot create window");}
-    applyWindowBrand(window);SetWindowPos(window,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
+    applyWindowBrand(window);if(!popup)applyTaskbarIdentity(window);SetWindowPos(window,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
     DWORD corner=2;DwmSetWindowAttribute(window,33,&corner,sizeof(corner));ShowWindow(window,popup?SW_SHOW:initialShow());SetTimer(window,4,15000,nullptr);UpdateWindow(window);
 }
 bool installTray(){
@@ -431,6 +436,8 @@ void verifyEditShortcuts(HWND field){
 }
 int uiSmoke(const std::filesystem::path& directory){
     home=directory;database=directory/L"ui-smoke.sqlite3";std::filesystem::create_directories(directory);
+    executablePath=modulePath();taskbarId=portableTaskbarId(std::filesystem::weakly_canonical(directory).wstring());
+    checkUi(portableTaskbarId(L"C:\\TEST\\Data")==portableTaskbarId(L"c:\\test\\data")&&portableTaskbarId(L"C:\\TEST\\Data")!=portableTaskbarId(L"C:\\Other\\Data"),"Portable taskbar identity");
     if(std::filesystem::exists(database))throw std::runtime_error("UI test requires an isolated fresh database");
     auto d=today();std::int64_t first{};
     {Store db(database);for(int i=0;i<24;++i){auto name="Reading "+std::to_string(i);if(i==23)name+=" — "+std::string("Long event title with multiple words and одинаковым отступом строк. ")+std::string(220,'W');auto id=db.add({0,name,d,Repeat::daily,0});if(i==0){first=id;db.mark(id,d,true);}}}
@@ -464,6 +471,20 @@ int uiSmoke(const std::filesystem::path& directory){
         checkUi(form.repeat==Repeat::until_done&&form.panel==0&&renderFailures==0,"Carry-forward editor selection");
         DestroyWindow(editor);
         showView(trayView,true);redraw(trayView);checkUi(trayView.rows.size()==24,"Tray records");checkUi(trayView.rowWrap.starts.back()>24*31,"Tray title did not wrap");
+        // Read back the live taskbar metadata, not just the icon handle.
+        {
+            ComPtr<IPropertyStore> store;
+            checkUi(SUCCEEDED(SHGetPropertyStoreForWindow(mainView.window,IID_PPV_ARGS(store.GetAddressOf()))),"Missing window property store");
+            auto matches=[&](REFPROPERTYKEY key,const std::wstring& expected){
+                PROPVARIANT value{};auto hr=store->GetValue(key,&value);
+                bool ok=SUCCEEDED(hr)&&value.vt==VT_LPWSTR&&value.pwszVal&&expected==value.pwszVal;
+                PropVariantClear(&value);return ok;
+            };
+            checkUi(matches(PKEY_AppUserModel_ID,taskbarId),"Missing taskbar identity");
+            checkUi(matches(PKEY_AppUserModel_RelaunchIconResource,executablePath+L",-1"),"Wrong taskbar icon resource");
+            checkUi(matches(PKEY_AppUserModel_RelaunchCommand,L"\""+executablePath+L"\""),"Wrong taskbar relaunch command");
+            checkUi(matches(PKEY_AppUserModel_RelaunchDisplayNameResource,L"@"+executablePath+L",-106"),"Wrong taskbar display name resource");
+        }
         // Both themes must use the same icon resource and the same live icon handles.
         checkUi(FindResourceW(instance,MAKEINTRESOURCEW(1),RT_GROUP_ICON)!=nullptr,"Missing embedded application icon");
         applyWindowBrand(mainView.window);
@@ -513,7 +534,7 @@ int uiSmoke(const std::filesystem::path& directory){
     }
     {Store db(database);checkUi(db.current(first,d).has_value(),"Test data lost");}
     releaseBrand();
-    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, wrapped event titles, theme-independent application icon, shared tray wallpaper, theme change, removal, reset and graphics release.\n";
+    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, wrapped event titles, theme-independent application icon, explicit taskbar metadata, shared tray wallpaper, theme change, removal, reset and graphics release.\n";
     return 0;
 }
 }
@@ -535,10 +556,9 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int){
             graphics();{Store db(testPath/L"native-smoke.sqlite3");auto d=today();auto id=db.add({0,"Smoke",d,Repeat::once,0});db.mark(id,d,true);if(!db.day(d).front().done)return 2;db.erase(id);}
             releaseGraphics();return 0;
         }
-        std::wstring exe(32768,L'\0');DWORD n=GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size()));
-        if(!n||n>=exe.size())throw std::runtime_error("Cannot find executable");exe.resize(n);home=std::filesystem::path(exe).parent_path();
+        executablePath=modulePath();home=std::filesystem::path(executablePath).parent_path();
         auto data=home/L"native-data";std::filesystem::create_directories(data);database=data/L"events.sqlite3";
-        auto key=std::filesystem::weakly_canonical(data).wstring();
+        auto key=std::filesystem::weakly_canonical(data).wstring();taskbarId=portableTaskbarId(key);
         LockGuard guard;lockFile=CreateFileW((data/L"instance.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(lockFile==INVALID_HANDLE_VALUE){
             if(auto existing=FindWindowW(hostClass,key.c_str())){PostMessageW(existing,activateMessage,0,0);return 0;}throw std::runtime_error("Native data directory is busy");

@@ -9,3 +9,5 @@ Schema-3 fixture tests verify an existing native database and old backup migrate
 The executable smoke test checks the embedded LICENSE and NOTICE text and the presence of the license dialog resource. Manually open Settings → License, check scrolling and closing the dialog, and confirm the standalone executable runs from a writable folder.
 
 The executable and running windows use the same neutral embedded icon in both themes. The functional tray glyph adapts to the Windows theme. Windows may cache icons for existing pins; no shortcuts or shell icon caches are modified. Wallpaper smoke fixtures are generated in memory.
+
+Taskbar smoke checks read back the window AppUserModelID and explicit relaunch command, display-name resource and icon resource. Identity is stable across versions at the same data path, with separate identities for separate portable folders. Manually check the Windows taskbar right-click menu and pin/relaunch behavior; the shell's cached icon rendering cannot be proven by property-store tests alone.

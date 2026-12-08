@@ -8,7 +8,7 @@ No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.0.0-beta.4**
+**Version 1.0.0-beta.5**
 
 ## Features
 
@@ -82,3 +82,5 @@ See [LICENSE](LICENSE), [NOTICE](NOTICE) and [distribution notes](docs/distribut
 Copyright © 2026 Hisame-00.
 
 The application uses one neutral logo in both themes. The system tray glyph adapts to the Windows theme.
+
+The taskbar identity is stable across executable updates in the same data directory. Moving the portable folder or upgrading from a build without explicit taskbar identity may require unpinning the old shortcut and pinning the running application once. No global icon caches or shortcuts are deleted.
