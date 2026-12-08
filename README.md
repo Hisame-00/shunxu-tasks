@@ -6,7 +6,7 @@ No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.0.0-beta.2**
+**Version 1.0.0-beta.3**
 
 ## Features
 
@@ -78,3 +78,5 @@ The project source code is licensed under the Apache License 2.0, to the extent 
 See [LICENSE](LICENSE), [NOTICE](NOTICE) and [distribution notes](docs/distribution.md) for details.
 
 Copyright © 2026 Hisame-00.
+
+The running window icon follows the selected theme. Windows Start and Explorer use the fixed executable icon.

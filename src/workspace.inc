@@ -41,7 +41,7 @@ bool contains(const std::wstring& value,const std::wstring& query){
 void search(View& v){
     if(!v.searchBox)return;
     int n=GetWindowTextLengthW(v.searchBox);v.query.resize(std::size_t(n)+1);GetWindowTextW(v.searchBox,v.query.data(),n+1);v.query.resize(std::size_t(n));
-    stopScroll(v);v.hits.clear();v.offset=0;
+    stopScroll(v);v.hits.clear();v.searchWrap={};v.offset=0;
     if(v.query.find_first_not_of(L" \t\r\n")!=std::wstring::npos){
         Store db(database);auto end=today()+std::chrono::days{365};
         for(auto& window:db.schedule(end)){
@@ -60,7 +60,7 @@ void navigate(View& v,Page page){
     if(v.searchBox){DestroyWindow(v.searchBox);v.searchBox=nullptr;KillTimer(v.window,2);}if(v.searchFont){DeleteObject(v.searchFont);v.searchFont=nullptr;}
     stopScroll(v);v.page=page;v.offset=0;v.gridOffset=0;v.scrollLimit=0;v.gridLimit=0;
     if(page!=Page::calendar){std::vector<std::vector<Occurrence>>().swap(v.calendar);v.selected.reset();}
-    if(page!=Page::search){std::vector<Occurrence>().swap(v.hits);v.query.clear();}
+    if(page!=Page::search){std::vector<Occurrence>().swap(v.hits);v.searchWrap={};v.query.clear();}
     if(page==Page::search){
         v.searchBox=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,0,0,1,1,v.window,nullptr,instance,nullptr);
         if(v.searchBox){installEditShortcuts(v.searchBox);v.searchFont=CreateFontW(-int(16*scale(v)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
@@ -98,26 +98,61 @@ void scrollbar(View& v,Paint& p,float topY,float bottomY,float total,float offse
     if(v.popup)c.a=std::max(c.a,.45f);
     p.fill(D2D1::RectF(w-8,y,w-4,y+thumb),c,2);
 }
+// Uniform line spacing keeps every continuation aligned and the checkbox on line one.
+float wrapLine(float font){return std::ceil(font*1.35f);}
+ComPtr<IDWriteTextFormat> wrapFormat(float font,bool bold=false){
+    ComPtr<IDWriteTextFormat> format;
+    require(writing->CreateTextFormat(L"Segoe UI",nullptr,bold?DWRITE_FONT_WEIGHT_BOLD:DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,font,ru?L"ru-RU":L"en-US",format.GetAddressOf()));
+    require(format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP));
+    require(format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR));
+    require(format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,wrapLine(font),wrapLine(font)*.8f));
+    return format;
+}
+ComPtr<IDWriteTextLayout> wrapLayout(const std::string& name,IDWriteTextFormat* format,float width){
+    auto value=wide(name);ComPtr<IDWriteTextLayout> layout;
+    require(writing->CreateTextLayout(value.data(),UINT32(value.size()),format,std::max(1.f,width),100000.f,layout.GetAddressOf()));
+    return layout;
+}
+void measureRows(WrapCache& cache,const std::vector<Occurrence>& rows,float width,float font,float minimum,bool bold,IDWriteTextFormat* format){
+    width=std::max(1.f,width);
+    if(cache.starts.size()==rows.size()+1&&cache.width==width&&cache.font==font&&cache.minimum==minimum&&cache.bold==bold&&cache.russian==ru)return;
+    cache={width,font,minimum,bold,ru,{0}};cache.starts.reserve(rows.size()+1);
+    // Recurring search results often share the same name; measure each distinct name once.
+    std::unordered_map<std::string,float> heights;
+    for(const auto& row:rows){
+        auto [it,inserted]=heights.try_emplace(row.event.name,minimum);
+        if(inserted){auto layout=wrapLayout(row.event.name,format,width);DWRITE_TEXT_METRICS m{};require(layout->GetMetrics(&m));it->second=minimum+std::max(0.f,std::ceil(m.height)-wrapLine(font));}
+        cache.starts.push_back(cache.starts.back()+it->second);
+    }
+}
+std::size_t visibleRow(const WrapCache& cache,float offset){
+    auto it=std::upper_bound(cache.starts.begin(),cache.starts.end(),std::max(0.f,offset));
+    return it==cache.starts.begin()?0:std::size_t(it-cache.starts.begin()-1);
+}
 void drawRows(View& v,Paint& p,float y,float bottom,float height){
     auto w=logical(v).width,l=left(v);
-    float visible=std::max(0.f,bottom-y);
-    v.scrollLimit=std::max(0.f,float(v.rows.size())*height-visible);clamp(v);
+    float visible=std::max(0.f,bottom-y),font=v.popup?15.f:16.f,textX=l+31,textRight=w-(v.popup?18:58);
+    auto format=wrapFormat(font);measureRows(v.rowWrap,v.rows,textRight-textX,font,height,false,format.Get());
+    auto& starts=v.rowWrap.starts;
+    v.scrollLimit=std::max(0.f,starts.back()-visible);clamp(v);
     if(visible<=0)return;
     p.rt->PushAxisAlignedClip(D2D1::RectF(l,y,w-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
     if(v.rows.empty())p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l,y,w-20,y+28),15,secondary(v));
-    for(std::size_t i=std::size_t(v.offset/height);i<v.rows.size();++i){
-        float yy=y+float(i)*height-v.offset;if(yy>=bottom)break;
+    for(std::size_t i=visibleRow(v.rowWrap,v.offset);i<v.rows.size();++i){
+        float yy=y+starts[i]-v.offset;if(yy>=bottom)break;
         auto& row=v.rows[i];auto r=D2D1::RectF(l,yy+(height-22)/2,l+22,yy+(height+22)/2);
         if(inside(v.hoverX,v.hoverY,r))p.fill(r,surface(),4);
         p.border(r,accent(),4);if(row.done){p.line(r.left+5,r.top+5,r.right-5,r.bottom-5,fg(),1.5f);p.line(r.right-5,r.top+5,r.left+5,r.bottom-5,fg(),1.5f);}
         auto click=r;click.top=std::max(click.top,y);click.bottom=std::min(click.bottom,bottom);
-        hit(v,click,[&v,i]{auto row=v.rows.at(i);{Store db(database);db.mark(row.event.id,row.date,!row.done);}refresh();});
+        if(click.bottom>click.top)hit(v,click,[&v,i]{auto row=v.rows.at(i);{Store db(database);db.mark(row.event.id,row.date,!row.done);}refresh();});
         auto nameColor=fg();if(row.done)nameColor.a=.62f;
-        p.text(wide(row.event.name),D2D1::RectF(l+31,yy,w-(v.popup?18:58),yy+height),v.popup?15.f:16.f,nameColor,false,false,true);
+        auto layout=wrapLayout(row.event.name,format.Get(),textRight-textX);
+        p.wrapped(layout.Get(),textX,yy+(height-wrapLine(font))/2,nameColor);
         if(!v.popup){auto m=D2D1::RectF(w-52,yy+1,w-18,yy+height-1);if(inside(v.hoverX,v.hoverY,m))p.fill(m,surface(),5);p.text(L"⋯",m,17,muted(),false,true);
-            m.top=std::max(m.top,y);m.bottom=std::min(m.bottom,bottom);hit(v,m,[&v,i,m]{rowMenu(v,i,int(m.right*scale(v)),int((m.bottom+28)*scale(v)));});}
+            m.top=std::max(m.top,y);m.bottom=std::min(m.bottom,bottom);if(m.bottom>m.top)hit(v,m,[&v,i,m]{rowMenu(v,i,int(m.right*scale(v)),int((m.bottom+28)*scale(v)));});}
     }
-    p.rt->PopAxisAlignedClip();scrollbar(v,p,y,bottom,float(v.rows.size())*height,v.offset);
+    p.rt->PopAxisAlignedClip();scrollbar(v,p,y,bottom,starts.back(),v.offset);
 }
 void drawToday(View& v,Paint& p){
     auto z=logical(v);float l=left(v);
@@ -168,7 +203,12 @@ void drawCalendar(View& v,Paint& p){
     float gridTop=167,available=std::max(80.f,z.height-gridTop-14);
     int weeks=int((v.calendar.size()+6)/7);
     float minGrid=v.mode==Mode::month?24+weeks*57.f:160.f;
-    float detail=v.selected?std::min(std::max(70.f,available-minGrid-8),42+30.f*std::max<std::size_t>(1,v.rows.size())):0;
+    float detail=0;
+    if(v.selected){
+        auto format=wrapFormat(16);
+        measureRows(v.rowWrap,v.rows,z.width-58-(l+31),16,30,false,format.Get());
+        detail=std::min(std::max(70.f,available-minGrid-8),42+std::max(30.f,v.rowWrap.starts.back()));
+    }
     float gridBottom=z.height-14-detail-(v.selected?8:0);v.detailTop=gridBottom;
     dayRects.clear();v.gridLimit=0;
     p.rt->PushAxisAlignedClip(D2D1::RectF(l,gridTop,right,gridBottom),D2D1_ANTIALIAS_MODE_ALIASED);
@@ -208,12 +248,22 @@ void drawCalendar(View& v,Paint& p){
         }
     }else{
         float cw=w/std::max<std::size_t>(1,v.calendar.size()),maxRows=0;
-        for(auto& rows:v.calendar)maxRows=std::max(maxRows,float(rows.size()));
-        float total=std::max(gridBottom-gridTop,36+maxRows*34.f);v.gridLimit=std::max(0.f,total-(gridBottom-gridTop));v.gridOffset=std::clamp(v.gridOffset,0.f,v.gridLimit);
+        auto format=wrapFormat(14);v.gridWrap.resize(v.calendar.size());
+        for(std::size_t i=0;i<v.calendar.size();++i){
+            measureRows(v.gridWrap[i],v.calendar[i],cw-20,14,34,false,format.Get());
+            maxRows=std::max(maxRows,v.gridWrap[i].starts.back());
+        }
+        float total=std::max(gridBottom-gridTop,36+maxRows);v.gridLimit=std::max(0.f,total-(gridBottom-gridTop));v.gridOffset=std::clamp(v.gridOffset,0.f,v.gridLimit);
         for(std::size_t i=0;i<v.calendar.size();++i){auto d=v.first+std::chrono::days{static_cast<long long>(i)};float x=l+i*cw,y=gridTop-v.gridOffset;
             auto r=D2D1::RectF(x,y,x+cw-5,y+total-2);p.fill(r,v.selected==d?selectedColor():surface(),5);p.border(r,v.selected==d?accent():lineColor(),5);
             p.text(std::wstring(dayShort(int(std::chrono::weekday{d}.iso_encoding())-1))+L" "+std::to_wstring(unsigned(std::chrono::year_month_day{d}.day())),D2D1::RectF(x+6,y+3,x+cw-8,y+28),15,fg(),true);
-            for(std::size_t j=std::size_t(std::max(0.f,(gridTop-y-34)/34));j<v.calendar[i].size();++j){float yy=y+34+j*34.f;if(yy>=gridBottom)break;auto& row=v.calendar[i][j];auto rr=D2D1::RectF(x+5,yy,x+cw-10,yy+29);auto entry=color(0x1f1f1f,0xf4f4f4);if(wallpaperPresent)entry=glass();p.fill(rr,entry,4);p.text(wide(row.event.name),D2D1::RectF(rr.left+5,rr.top,rr.right,rr.bottom),14,row.done?muted():fg(),false,false,true);}
+            auto& cache=v.gridWrap[i];
+            for(std::size_t j=visibleRow(cache,gridTop-y-34);j<v.calendar[i].size();++j){
+                float yy=y+34+cache.starts[j];if(yy>=gridBottom)break;auto& row=v.calendar[i][j];
+                auto rr=D2D1::RectF(x+5,yy,x+cw-10,y+34+cache.starts[j+1]-5);
+                auto entry=color(0x1f1f1f,0xf4f4f4);if(wallpaperPresent)entry=glass();p.fill(rr,entry,4);
+                auto layout=wrapLayout(row.event.name,format.Get(),cw-20);p.wrapped(layout.Get(),rr.left+5,yy+(29-wrapLine(14))/2,row.done?muted():fg());
+            }
             r.top=std::max(r.top,gridTop);r.bottom=std::min(r.bottom,gridBottom);dayRects.push_back({d,r});hit(v,r,[&v,d]{chooseDate(v,d);});
         }
     }
@@ -231,17 +281,19 @@ void drawSearch(View& v,Paint& p){
     p.fill(D2D1::RectF(l,66,z.width-22,98),color(0x1f1f1f,0xf4f4f4),5);p.border(D2D1::RectF(l,66,z.width-22,98),lineColor(),5);
     if(v.query.empty())return;
     p.text(std::wstring(tr(L"Results: ",L"Результатов: "))+std::to_wstring(v.hits.size())+(v.hits.size()==10000?L"+":L""),D2D1::RectF(l,108,z.width-20,132),14,muted());
-    float y=140,bottom=z.height-12,h=53;
-    v.scrollLimit=std::max(0.f,float(v.hits.size())*h-std::max(0.f,bottom-y));clamp(v);
+    float y=140,bottom=z.height-12,h=53,width=z.width-225-l;
+    auto format=wrapFormat(16,true);measureRows(v.searchWrap,v.hits,width,16,h,true,format.Get());auto& starts=v.searchWrap.starts;
+    v.scrollLimit=std::max(0.f,starts.back()-std::max(0.f,bottom-y));clamp(v);
     p.rt->PushAxisAlignedClip(D2D1::RectF(l,y,z.width-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
-    for(std::size_t i=std::size_t(v.offset/h);i<v.hits.size();++i){
-        float yy=y+float(i)*h-v.offset;if(yy>=bottom)break;auto& row=v.hits[i];
-        p.text(wide(row.event.name),D2D1::RectF(l,yy,z.width-225,yy+25),16,fg(),true);
-        p.text(dateLabel(row.date),D2D1::RectF(l,yy+25,z.width-225,yy+48),14,muted());
+    for(std::size_t i=visibleRow(v.searchWrap,v.offset);i<v.hits.size();++i){
+        float yy=y+starts[i]-v.offset;if(yy>=bottom)break;auto& row=v.hits[i];
+        auto layout=wrapLayout(row.event.name,format.Get(),width);p.wrapped(layout.Get(),l,yy+(25-wrapLine(16))/2,fg());
+        float extra=starts[i+1]-starts[i]-h;
+        p.text(dateLabel(row.date),D2D1::RectF(l,yy+25+extra,z.width-225,yy+48+extra),14,muted());
         auto r=D2D1::RectF(z.width-216,yy+9,z.width-20,yy+40);auto d=row.date;
         if(r.top>=y&&r.bottom<=bottom)button(v,p,r,tr(L"Go to event",L"Перейти к событию"),[&v,d]{navigate(v,Page::calendar);v.mode=Mode::month;{Store db(database);db.preference("calendar.mode","2");}v.anchor=d;v.selected=d;load(v);},true,false,14);
     }
-    p.rt->PopAxisAlignedClip();scrollbar(v,p,y,bottom,float(v.hits.size())*h,v.offset);
+    p.rt->PopAxisAlignedClip();scrollbar(v,p,y,bottom,starts.back(),v.offset);
 }
 void drawSettings(View& v,Paint& p){
     auto z=logical(v);float l=left(v),right=std::min(z.width-20,l+800),x=right-245,y=66-v.offset;
@@ -297,7 +349,7 @@ void drawSettings(View& v,Paint& p){
     p.rt->PopAxisAlignedClip();for(std::size_t i=startActions;i<v.actions.size();++i){auto& clipped=v.actions[i].rect;clipped.top=std::max(clipped.top,65.f);clipped.bottom=std::min(clipped.bottom,z.height-55);}
     v.scrollLimit=std::max(0.f,y+v.offset+50-(z.height-55));clamp(v);
     scrollbar(v,p,65,z.height-55,z.height-120+v.scrollLimit,v.offset);
-    auto about=fg();about.a=.45f;p.text(L"Shunxu-Tasks · 1.0 Beta 2",D2D1::RectF(l,z.height-23,right,z.height-9),11,about);
+    auto about=fg();about.a=.45f;p.text(L"Shunxu-Tasks · 1.0 Beta 3",D2D1::RectF(l,z.height-23,right,z.height-9),11,about);
     button(v,p,D2D1::RectF(l+130,z.height-45,l+250,z.height-13),tr(L"License",L"Лицензия"),[&v]{showLicense(v.window);},true,false,14);
     button(v,p,D2D1::RectF(z.width-180,z.height-45,z.width-20,z.height-13),tr(L"Reset settings",L"Сбросить настройки"),[&v]{
         if(!confirm(v.window,tr(L"Reset settings?",L"Сбросить настройки?")))return;

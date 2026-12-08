@@ -41,7 +41,7 @@ jobs:
         run: |
           cmake --install build --config Release --prefix package
           $exe = Get-Item package/Shunxu-Tasks.exe
-          if ($exe.VersionInfo.ProductVersion -ne '1.0.0-beta.2') { throw 'Incorrect executable version' }
+          if ($exe.VersionInfo.ProductVersion -ne '1.0.0-beta.3') { throw 'Incorrect executable version' }
           $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $dumpbin = Get-ChildItem "$vs/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe" | Sort-Object FullName | Select-Object -Last 1
@@ -49,11 +49,11 @@ jobs:
           & $dumpbin.FullName /dependents $exe.FullName | Set-Content package/DEPENDENCIES.txt
           if ($LASTEXITCODE -ne 0) { throw 'Dependency inspection failed' }
           if ((Get-Content package/DEPENDENCIES.txt -Raw) -match 'VCRUNTIME[0-9]+\.dll|MSVCP[0-9]+\.dll|jvm\.dll') { throw 'Unexpected dynamic runtime' }
-          Compress-Archive -Path package/* -DestinationPath Shunxu-Tasks-1.0.0-beta.2-windows-x64.zip
-          git archive --format=zip --prefix=Shunxu-Tasks-1.0.0-beta.2/ --output=Shunxu-Tasks-1.0.0-beta.2-source.zip HEAD
+          Compress-Archive -Path package/* -DestinationPath Shunxu-Tasks-1.0.0-beta.3-windows-x64.zip
+          git archive --format=zip --prefix=Shunxu-Tasks-1.0.0-beta.3/ --output=Shunxu-Tasks-1.0.0-beta.3-source.zip HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
           Copy-Item package/Shunxu-Tasks.exe Shunxu-Tasks.exe
-          Get-FileHash -Path Shunxu-Tasks.exe,Shunxu-Tasks-1.0.0-beta.2-*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+          Get-FileHash -Path Shunxu-Tasks.exe,Shunxu-Tasks-1.0.0-beta.3-*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -64,20 +64,20 @@ jobs:
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: Shunxu-Tasks-1.0.0-beta.2-exe
+          name: Shunxu-Tasks-1.0.0-beta.3-exe
           path: Shunxu-Tasks.exe
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: Shunxu-Tasks-1.0.0-beta.2-windows-x64
+          name: Shunxu-Tasks-1.0.0-beta.3-windows-x64
           path: |
-            Shunxu-Tasks-1.0.0-beta.2-windows-x64.zip
+            Shunxu-Tasks-1.0.0-beta.3-windows-x64.zip
             SHA256SUMS.txt
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: Shunxu-Tasks-1.0.0-beta.2-source
+          name: Shunxu-Tasks-1.0.0-beta.3-source
           path: |
-            Shunxu-Tasks-1.0.0-beta.2-source.zip
+            Shunxu-Tasks-1.0.0-beta.3-source.zip
             SHA256SUMS.txt
           retention-days: 30

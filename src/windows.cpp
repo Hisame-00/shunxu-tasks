@@ -13,6 +13,7 @@
 #include <string>
 #include <stdexcept>
 #include <functional>
+#include <unordered_map>
 #include <array>
 #include <cwchar>
 #include <cwctype>
@@ -55,6 +56,11 @@ std::vector<CachedFormat> textFormats;
 enum class Page { today,calendar,search,settings };
 enum class Mode { day,week,month,year };
 struct Hit { D2D1_RECT_F rect;std::function<void()> run; };
+// Cache only row offsets, not DirectWrite layouts. Rebuild on data/width changes.
+struct WrapCache {
+    float width{},font{},minimum{};bool bold{},russian{};
+    std::vector<float> starts;
+};
 struct View {
     HWND window{};
     bool popup{};
@@ -74,6 +80,8 @@ struct View {
     std::optional<Date> selected;
     std::vector<std::vector<Occurrence>> calendar;
     std::vector<Occurrence> hits;
+    WrapCache rowWrap,searchWrap;
+    std::vector<WrapCache> gridWrap;
     std::vector<Hit> actions;
     HWND searchBox{};
     ComPtr<ID2D1Bitmap> wallpaperBitmap;
@@ -127,7 +135,7 @@ Date weekStart(Date d){
 Date monthStart(Date d){auto x=std::chrono::year_month_day{d};return Date{x.year()/x.month()/1};}
 Date shiftMonth(Date d,int n){auto x=std::chrono::year_month_day{monthStart(d)}+std::chrono::months{n};return Date{x};}
 void load(View& v){
-    Store db(database);v.date=today();
+    Store db(database);v.date=today();v.rowWrap={};v.gridWrap.clear();
     if(v.popup||v.page==Page::today){v.rows=db.day(v.date);}
     else if(v.page!=Page::calendar){std::vector<Occurrence>().swap(v.rows);}
     if(!v.popup&&v.page==Page::calendar){
@@ -159,6 +167,9 @@ struct Paint {
     }
     void line(float x,float y,float a,float b,D2D1_COLOR_F c,float width=1){
         brush->SetColor(c);rt->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(a,b),brush.Get(),width);
+    }
+    void wrapped(IDWriteTextLayout* layout,float x,float y,D2D1_COLOR_F c){
+        brush->SetColor(c);rt->DrawTextLayout(D2D1::Point2F(x,y),layout,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     void text(const std::wstring& s,D2D1_RECT_F r,float size,D2D1_COLOR_F c,bool bold=false,bool center=false,bool trim=false){
 
@@ -356,7 +367,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             SetDCBrushColor(dc,light?RGB(244,244,244):RGB(31,31,31));return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }break;
         case WM_CLOSE:if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
-        case WM_NCDESTROY:KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();releaseGraphics();break;
+        case WM_NCDESTROY:KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
         }
     }catch(...){if(message!=WM_PAINT)error(w);return 0;}
     return DefWindowProcW(w,message,wp,lp);
@@ -422,20 +433,26 @@ int uiSmoke(const std::filesystem::path& directory){
     home=directory;database=directory/L"ui-smoke.sqlite3";std::filesystem::create_directories(directory);
     if(std::filesystem::exists(database))throw std::runtime_error("UI test requires an isolated fresh database");
     auto d=today();std::int64_t first{};
-    {Store db(database);for(int i=0;i<24;++i){auto id=db.add({0,"Reading "+std::to_string(i),d,Repeat::daily,0});if(i==0){first=id;db.mark(id,d,true);}}}
+    {Store db(database);for(int i=0;i<24;++i){auto name="Reading "+std::to_string(i);if(i==23)name+=" — "+std::string("Long event title with multiple words and одинаковым отступом строк. ")+std::string(220,'W');auto id=db.add({0,name,d,Repeat::daily,0});if(i==0){first=id;db.mark(id,d,true);}}}
     registerClass(viewClass,viewProc);registerClass(editorClass,editorProc);
     auto redraw=[](View& v){checkUi(v.window!=nullptr,"Missing view");InvalidateRect(v.window,nullptr,FALSE);UpdateWindow(v.window);checkUi(v.target.Get()!=nullptr,"Render target not created");checkUi(!v.actions.empty(),"No actionable controls");checkUi(renderFailures==0,"Drawing exception");};
     for(bool bright:{false,true}){
         light=bright;ru=bright;
         showView(mainView,false);redraw(mainView);checkUi(mainView.rows.size()==24,"Today records");
+        checkUi(mainView.rowWrap.starts.size()==25&&mainView.rowWrap.starts.back()>24*45,"Long Today title did not wrap");
+        auto oldWidth=mainView.rowWrap.width;auto oldTotal=mainView.rowWrap.starts.back();
+        RECT oldRect{};GetWindowRect(mainView.window,&oldRect);
+        SetWindowPos(mainView.window,nullptr,0,0,760,oldRect.bottom-oldRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        redraw(mainView);checkUi(mainView.rowWrap.width<=oldWidth&&mainView.rowWrap.starts.back()>=oldTotal,"Narrower list did not reflow");
+        SetWindowPos(mainView.window,nullptr,0,0,oldRect.right-oldRect.left,oldRect.bottom-oldRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);redraw(mainView);
         // Verify that a completion action retains the visible list position.
         mainView.offset=100;redraw(mainView);float before=mainView.offset;
         auto& actions=mainView.actions;auto mark=std::find_if(actions.begin(),actions.end(),[](auto& a){return a.rect.left>=79&&a.rect.left<=81&&a.rect.right-a.rect.left==22&&a.rect.top>=105&&a.rect.bottom>a.rect.top;});
         checkUi(mark!=actions.end(),"No visible completion mark");auto change=mark->run;change();redraw(mainView);
         checkUi(std::abs(before-mainView.offset)<1,"Completion changed scroll position");
         navigate(mainView,Page::calendar);mainView.anchor=d;mainView.selected=d;
-        for(auto mode:{Mode::day,Mode::week,Mode::month,Mode::year}){mainView.mode=mode;mainView.offset=mainView.gridOffset=0;load(mainView);redraw(mainView);checkUi(!mainView.calendar.empty()&&mainView.rows.size()==24,"Calendar records");}
-        navigate(mainView,Page::search);checkUi(mainView.searchBox!=nullptr,"Search edit absent");verifyEditShortcuts(mainView.searchBox);SetWindowTextW(mainView.searchBox,L"Reading");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search returned no matches");
+        for(auto mode:{Mode::day,Mode::week,Mode::month,Mode::year}){mainView.mode=mode;mainView.offset=mainView.gridOffset=0;load(mainView);redraw(mainView);checkUi(!mainView.calendar.empty()&&mainView.rows.size()==24,"Calendar records");checkUi(mainView.rowWrap.starts.back()>24*30,"Calendar detail title did not wrap");if(mode==Mode::day||mode==Mode::week)checkUi(!mainView.gridWrap.empty()&&mainView.gridWrap.front().starts.back()>24*34,"Calendar grid title did not wrap");}
+        navigate(mainView,Page::search);checkUi(mainView.searchBox!=nullptr,"Search edit absent");verifyEditShortcuts(mainView.searchBox);SetWindowTextW(mainView.searchBox,L"Reading");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search returned no matches");checkUi(mainView.searchWrap.starts.back()>mainView.hits.size()*53.f,"Search title did not wrap");
         navigate(mainView,Page::settings);redraw(mainView);mainView.expanded=2;redraw(mainView);mainView.expanded=-1;
         navigate(mainView,Page::today);createEvent(mainView,d);checkUi(editor!=nullptr,"Editor not created");verifyEditShortcuts(form.name);
         InvalidateRect(editor,nullptr,FALSE);UpdateWindow(editor);checkUi(form.target.Get()!=nullptr&&!form.actions.empty()&&renderFailures==0,"Editor drawing");
@@ -446,7 +463,12 @@ int uiSmoke(const std::filesystem::path& directory){
         checkUi(carryOption!=form.actions.end(),"Carry-forward choice visible");auto selectCarry=carryOption->run;selectCarry();UpdateWindow(editor);
         checkUi(form.repeat==Repeat::until_done&&form.panel==0&&renderFailures==0,"Carry-forward editor selection");
         DestroyWindow(editor);
-        showView(trayView,true);redraw(trayView);checkUi(trayView.rows.size()==24,"Tray records");
+        showView(trayView,true);redraw(trayView);checkUi(trayView.rows.size()==24,"Tray records");checkUi(trayView.rowWrap.starts.back()>24*31,"Tray title did not wrap");
+        // Verify the live window icons; Start pins use the fixed executable resource.
+        applyWindowBrand(mainView.window);auto originalIcon=SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0);
+        light=!light;applyWindowBrand(mainView.window);auto changedIcon=SendMessageW(mainView.window,WM_GETICON,ICON_BIG,0);
+        checkUi(originalIcon&&changedIcon&&originalIcon!=changedIcon,"Live window icon did not follow theme");
+        light=!light;applyWindowBrand(mainView.window);
         // Use the existing embedded PNG as a synthetic wallpaper; never read user files.
         auto imageBytes=[](int id){
             auto r=FindResourceW(instance,MAKEINTRESOURCEW(id),RT_RCDATA);
@@ -479,7 +501,7 @@ int uiSmoke(const std::filesystem::path& directory){
     }
     {Store db(database);checkUi(db.current(first,d).has_value(),"Test data lost");}
     if(brandDark){DestroyIcon(brandDark);brandDark=nullptr;}if(brandLight){DestroyIcon(brandLight);brandLight=nullptr;}
-    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, shared tray wallpaper, theme change, removal, reset and graphics release.\n";
+    std::ofstream out(directory/L"ui-result.txt");out<<"UI smoke passed: both themes, Today, four calendar modes, search, settings, editor, date grid, weekly repeat, wrapped event titles, live window icons, shared tray wallpaper, theme change, removal, reset and graphics release.\n";
     return 0;
 }
 }
