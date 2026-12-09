@@ -57,10 +57,38 @@ ComPtr<IWICBitmapSource> decodeWallpaper(std::vector<unsigned char>& bytes,UINT 
     ComPtr<IWICBitmap> bitmap;require(wic->CreateBitmapFromSource(converter.Get(),WICBitmapCacheOnLoad,bitmap.GetAddressOf()));
     ComPtr<IWICBitmapSource> result;require(bitmap.As(&result));return result;
 }
+// Small cached blur: downsample and two box-filter passes, once per image.
+FrostImage makeFrost(IWICBitmapSource* source){
+    UINT w=0,h=0;require(source->GetSize(&w,&h));
+    float factor=std::min({1.f,96.f/w,96.f/h});
+    FrostImage image{std::max(1u,UINT(w*factor)),std::max(1u,UINT(h*factor)),{}};
+    ComPtr<IWICImagingFactory> wic;require(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(wic.GetAddressOf())));
+    ComPtr<IWICBitmapScaler> scaler;require(wic->CreateBitmapScaler(scaler.GetAddressOf()));
+    require(scaler->Initialize(source,image.width,image.height,WICBitmapInterpolationModeFant));
+    UINT stride=image.width*4;image.pixels.resize(std::size_t(stride)*image.height);
+    require(scaler->CopyPixels(nullptr,stride,UINT(image.pixels.size()),image.pixels.data()));
+    auto temp=image.pixels;
+    for(int pass=0;pass<2;++pass){
+        for(UINT y=0;y<image.height;++y)for(UINT x=0;x<image.width;++x)for(UINT c=0;c<4;++c){
+            unsigned sum=0;
+            for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i){
+                auto sx=std::clamp(int(x)+i,0,int(image.width)-1),sy=std::clamp(int(y)+j,0,int(image.height)-1);
+                sum+=temp[(std::size_t(sy)*image.width+sx)*4+c];
+            }
+            image.pixels[(std::size_t(y)*image.width+x)*4+c]=BYTE(sum/25);
+        }temp=image.pixels;
+    }return image;
+}
+ComPtr<ID2D1Bitmap> frostBitmap(ID2D1RenderTarget* rt,const FrostImage& image){
+    ComPtr<ID2D1Bitmap> bitmap;if(image.pixels.empty())return bitmap;
+    auto properties=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),96,96);
+    require(rt->CreateBitmap(D2D1::SizeU(image.width,image.height),image.pixels.data(),image.width*4,properties,bitmap.GetAddressOf()));return bitmap;
+}
+void clearWallpaper(View& v){v.wallpaperBitmap.Reset();v.frostBitmap.Reset();v.frostImage={};v.wallpaperAttempted=false;}
 // Each render target owns its bitmap. Drop both caches on any shared background or theme change.
 void invalidateWallpapers(){
     for(auto* v:{&mainView,&trayView}){
-        v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->previewWallpaper=false;
+        clearWallpaper(*v);v->previewWallpaper=false;
         if(v->window)InvalidateRect(v->window,nullptr,FALSE);
     }
 }
@@ -85,7 +113,7 @@ void repaintWallpaper(){
 }
 void drawWallpaper(View& v,Paint& p){
     const bool preview=backgroundPreview()&&mainView.wallpaperChanged;
-    if(v.previewWallpaper!=preview){v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;v.previewWallpaper=preview;}
+    if(v.previewWallpaper!=preview){clearWallpaper(v);v.previewWallpaper=preview;}
     if(!visibleWallpaper())return;
     if(!v.wallpaperAttempted){
         v.wallpaperAttempted=true;
@@ -93,7 +121,8 @@ void drawWallpaper(View& v,Paint& p){
             std::vector<unsigned char> bytes;
             if(preview)bytes=mainView.newWallpaper;else {Store db(database);bytes=db.wallpaper();}
             if(!bytes.empty()){auto image=decodeWallpaper(bytes,v.popup?800u:1600u,v.popup?800u:1000u);
-                require(v.target->CreateBitmapFromWicBitmap(image.Get(),nullptr,v.wallpaperBitmap.GetAddressOf()));}
+                require(v.target->CreateBitmapFromWicBitmap(image.Get(),nullptr,v.wallpaperBitmap.GetAddressOf()));
+                v.frostImage=makeFrost(image.Get());v.frostBitmap=frostBitmap(p.rt,v.frostImage);}
         }catch(...){}
     }
     if(!v.wallpaperBitmap)return;
@@ -104,6 +133,13 @@ void drawWallpaper(View& v,Paint& p){
     p.rt->DrawBitmap(v.wallpaperBitmap.Get(),dest,1,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,source);
     float shade=visibleShade()/100.f;
     p.fill(dest,light?D2D1::ColorF(1,1,1,shade):D2D1::ColorF(0,0,0,shade));
+    if(v.frostBitmap){
+        auto bs=v.frostBitmap->GetSize();auto crop=wallpaperCrop(bs.width,bs.height,w,h,visibleWallpaperX(),visibleWallpaperY());
+        float sx=w/std::max(.001f,crop.right-crop.left),sy=h/std::max(.001f,crop.bottom-crop.top);
+        require(p.rt->CreateBitmapBrush(v.frostBitmap.Get(),D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP,D2D1_EXTEND_MODE_CLAMP,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR),D2D1::BrushProperties(),p.frostBrush.GetAddressOf()));
+        p.frostBrush->SetTransform(D2D1::Matrix3x2F::Scale(sx,sy)*D2D1::Matrix3x2F::Translation(x-crop.left*sx,-crop.top*sy));
+        p.frostBrush->SetOpacity(1-shade);
+    }
 }
 void changeStartup(bool on){
     HKEY key{};if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)throw std::runtime_error("Startup registry unavailable");

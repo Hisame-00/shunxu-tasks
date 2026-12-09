@@ -72,6 +72,7 @@ struct WrapCache {
     float width{},font{},minimum{};bool bold{},russian{},descriptions{};
     std::vector<float> starts;
 };
+struct FrostImage {UINT width{},height{};std::vector<BYTE> pixels;};
 struct View {
     HWND window{};
     bool popup{};
@@ -100,7 +101,8 @@ struct View {
     std::vector<Hit> actions;
     std::map<std::tuple<std::int64_t,Date,std::size_t>,float> tableOffsets;
     HWND searchBox{};
-    ComPtr<ID2D1Bitmap> wallpaperBitmap;
+    ComPtr<ID2D1Bitmap> wallpaperBitmap,frostBitmap;
+    FrostImage frostImage;
     bool wallpaperAttempted{};
     bool previewWallpaper{};
     bool draftAuto{},draftWallpaper{},wallpaperChanged{};
@@ -188,10 +190,15 @@ struct Paint {
     ID2D1RenderTarget* rt;
     float wallpaperInk{};
     ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<ID2D1BitmapBrush> frostBrush;
     explicit Paint(ID2D1RenderTarget* target):rt(target){require(rt->CreateSolidColorBrush(color(0xeeeeee,0x252525),brush.GetAddressOf()));}
     void fill(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=0){
         brush->SetColor(c);
         if(radius)rt->FillRoundedRectangle(D2D1::RoundedRect(r,radius,radius),brush.Get());else rt->FillRectangle(r,brush.Get());
+    }
+    void frostPanel(D2D1_RECT_F r,D2D1_COLOR_F tint,float radius=7){
+        if(frostBrush)rt->FillRoundedRectangle(D2D1::RoundedRect(r,radius,radius),frostBrush.Get());
+        fill(r,tint,radius);
     }
     void border(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=4,float width=1){
         brush->SetColor(c);if(radius>0)rt->DrawRoundedRectangle(D2D1::RoundedRect(r,radius,radius),brush.Get(),width);else rt->DrawRectangle(r,brush.Get(),width);
@@ -311,7 +318,7 @@ void paint(View& v){
     else if(v.page==Page::search)drawSearch(v,p);
     else drawSettings(v,p);
     rt->SetTransform(D2D1::Matrix3x2F::Identity());rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
-    HRESULT hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET){v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;v.target.Reset();}else require(hr);
+    HRESULT hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET){clearWallpaper(v);v.target.Reset();}else require(hr);
 }
 void showView(View& v,bool popup);
 void showMain(){showView(mainView,false);navigate(mainView,Page::today);SetForegroundWindow(mainView.window);}
@@ -344,7 +351,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         switch(message){
         case WM_PAINT:{
             PAINTSTRUCT ps{};BeginPaint(w,&ps);
-            try{paint(*v);}catch(...){++renderFailures;v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();EndPaint(w,&ps);throw;}EndPaint(w,&ps);return 0;
+            try{paint(*v);}catch(...){++renderFailures;clearWallpaper(*v);v->target.Reset();EndPaint(w,&ps);throw;}EndPaint(w,&ps);return 0;
         }
         case WM_NCCALCSIZE:{
             if(wp&&IsZoomed(w)){MONITORINFO info{sizeof(info)};if(GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&info))reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0]=info.rcWork;}
@@ -362,8 +369,8 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             return HTCLIENT;
         }
         case WM_ERASEBKGND:return 1;
-        case WM_SIZE:if(v->target){auto a=LOWORD(lp),b=HIWORD(lp);if(a&&b&&FAILED(v->target->Resize(D2D1::SizeU(a,b)))){v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();}}layoutSearch(*v);clamp(*v);InvalidateRect(w,nullptr,FALSE);return 0;
-        case WM_DPICHANGED:{v->dpi=HIWORD(wp);stopScroll(*v);if(v->searchBox){auto old=v->searchFont;v->searchFont=CreateFontW(-MulDiv(16,int(v->dpi),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");SendMessageW(v->searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v->searchFont),TRUE);if(old)DeleteObject(old);}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layoutSearch(*v);return 0;}
+        case WM_SIZE:if(v->target){auto a=LOWORD(lp),b=HIWORD(lp);if(a&&b&&FAILED(v->target->Resize(D2D1::SizeU(a,b)))){clearWallpaper(*v);v->target.Reset();}}layoutSearch(*v);clamp(*v);InvalidateRect(w,nullptr,FALSE);return 0;
+        case WM_DPICHANGED:{v->dpi=HIWORD(wp);stopScroll(*v);if(v->searchBox){auto old=v->searchFont;v->searchFont=CreateFontW(-MulDiv(16,int(v->dpi),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");SendMessageW(v->searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v->searchFont),TRUE);if(old)DeleteObject(old);}clearWallpaper(*v);v->target.Reset();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layoutSearch(*v);return 0;}
         case WM_GETMINMAXINFO:{auto m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={MulDiv(v->popup?310:760,int(v->dpi),96),MulDiv(v->popup?310:560,int(v->dpi),96)};return 0;}
         case WM_MOUSEMOVE:{v->hoverX=GET_X_LPARAM(lp)/scale(*v);v->hoverY=GET_Y_LPARAM(lp)/scale(*v)-28;v->chromeHover=-1;
             if(v->draggingSlider>=0){updateWallpaperSlider(*v,v->hoverX);return 0;}
@@ -437,7 +444,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         }break;
         case WM_CLOSE:if(!v->popup&&!allowLeavingSettings(*v))return 0;if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
         case WM_DESTROY:if(!v->popup)clearTaskbarIdentity(w);break;
-        case WM_NCDESTROY:if(v->page==Page::settings){v->page=Page::today;v->wallpaperChanged=false;invalidateWallpapers();}if(clickGuard.owner==w)clickGuard={};v->draggingSlider=-1;v->leftPressed=false;KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
+        case WM_NCDESTROY:if(v->page==Page::settings){v->page=Page::today;v->wallpaperChanged=false;invalidateWallpapers();}if(clickGuard.owner==w)clickGuard={};v->draggingSlider=-1;v->leftPressed=false;KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}clearWallpaper(*v);v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
         }
     }catch(...){if(message!=WM_PAINT)error(w);return 0;}
     return DefWindowProcW(w,message,wp,lp);
@@ -596,6 +603,7 @@ int uiSmoke(const std::filesystem::path& directory){
             {Store db(database);db.wallpaper(imageBytes(width));db.preference("theme",bright?"LIGHT":"DARK");db.preference("language",bright?"ru":"en");db.preference("wallpaperFolder","test-folder");}
             readSettings();redraw(mainView);redraw(trayView);
             checkUi(mainView.wallpaperBitmap.Get()&&trayView.wallpaperBitmap.Get(),"Shared wallpaper not rendered");
+            checkUi(mainView.frostBitmap.Get()&&trayView.frostBitmap.Get()&&!mainView.frostImage.pixels.empty()&&mainView.frostImage.pixels.size()<=96u*96u*4u,"Cached bounded frost texture");
             auto mainPixels=mainView.wallpaperBitmap->GetPixelSize(),trayPixels=trayView.wallpaperBitmap->GetPixelSize();
             checkUi(mainPixels.width==width&&mainPixels.height==2&&trayPixels.width==width&&trayPixels.height==2,"Wallpaper replacement not synchronized");
         };
@@ -615,14 +623,14 @@ int uiSmoke(const std::filesystem::path& directory){
         navigate(mainView,Page::today);redraw(mainView);checkUi(visibleShade()==63,"Navigation retains saved shade");
         {Store db(database);db.preference("wallpaperShadeDark","44");db.preference("wallpaperShadeLight","61");}readSettings();checkUi(darkShade==44&&lightShade==61,"Saved theme shades");
         DestroyWindow(trayView.window);
-        checkUi(!trayView.wallpaperBitmap.Get()&&!trayView.wallpaperAttempted,"Tray wallpaper retained after close");
+        checkUi(!trayView.wallpaperBitmap.Get()&&!trayView.frostBitmap.Get()&&trayView.frostImage.pixels.empty()&&!trayView.wallpaperAttempted,"Tray wallpaper retained after close");
         showView(trayView,true);redraw(trayView);checkUi(trayView.wallpaperBitmap.Get()!=nullptr,"Tray wallpaper missing after reopen");
         {Store db(database);db.preference("theme",bright?"DARK":"LIGHT");}
         readSettings();redraw(mainView);redraw(trayView);
         checkUi(mainView.wallpaperBitmap.Get()&&trayView.wallpaperBitmap.Get(),"Wallpaper missing after theme change");
         {Store db(database);db.wallpaper({});}
         readSettings();redraw(mainView);redraw(trayView);
-        checkUi(!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Removed wallpaper retained");
+        checkUi(!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get()&&!mainView.frostBitmap.Get()&&!trayView.frostBitmap.Get(),"Removed wallpaper retained");
         setWallpaper(2);resetPreferences();readSettings();redraw(mainView);redraw(trayView);
         checkUi(darkShade==30&&lightShade==25&&wallpaperX==0&&wallpaperY==0,"Reset wallpaper shades and position");
         checkUi(lastFolder.empty()&&!wallpaperPresent&&!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Reset retained wallpaper or folder");

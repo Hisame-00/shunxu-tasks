@@ -5,6 +5,14 @@ auto muted(){return color(0xa7a7a7,0x666666);}
 D2D1_COLOR_F glass(){return light?D2D1::ColorF(250.f/255,250.f/255,250.f/255,.40f):D2D1::ColorF(22.f/255,22.f/255,22.f/255,.38f);}
 D2D1_COLOR_F glassEdge(){return light?D2D1::ColorF(60.f/255,60.f/255,60.f/255,.22f):D2D1::ColorF(235.f/255,235.f/255,235.f/255,.22f);}
 D2D1_COLOR_F glassSelection(){return light?D2D1::ColorF(220.f/255,220.f/255,220.f/255,.58f):D2D1::ColorF(55.f/255,55.f/255,55.f/255,.54f);}
+D2D1_COLOR_F cardTint(bool detailed=false){
+    float shade=visibleShade()/100.f;
+    float a=std::clamp(.79f-shade*.23f+(detailed?.025f:0.f),.56f,.83f);
+    return light?D2D1::ColorF(.97f,.97f,.97f,a):D2D1::ColorF(.075f,.085f,.095f,a);
+}
+void taskGlass(Paint& p,D2D1_RECT_F r,bool detailed=false){
+    p.frostPanel(r,cardTint(detailed),8);p.border(r,glassEdge(),8);
+}
 D2D1_COLOR_F secondary(const View& v){if(v.wallpaperBitmap){auto ink=fg();ink.a=.92f;return ink;}return muted();}
 auto surface(){return color(0x292929,0xeeeeee);}
 auto selectedColor(){return color(0x383838,0xdddddd);}
@@ -188,35 +196,44 @@ std::size_t visibleRow(const WrapCache& cache,float offset){
 void drawRows(View& v,Paint& p,float y,float bottom,float height){
     auto w=logical(v).width,l=left(v);
     float visible=std::max(0.f,bottom-y),font=v.popup?15.f:16.f,textX=l+31,textRight=w-(v.popup?18:58);
-    auto format=wrapFormat(font);measureRows(v.rowWrap,v.rows,textRight-textX,font,height,false,format.Get(),!v.popup);
+    bool cards=v.wallpaperBitmap.Get()&&(v.popup||v.page==Page::today);
+    if(cards&&!v.popup)textRight=std::min(textRight,l+850.f-58);
+    auto format=wrapFormat(font,cards&&!v.popup);measureRows(v.rowWrap,v.rows,textRight-textX,font,height,cards&&!v.popup,format.Get(),!v.popup);
     auto& starts=v.rowWrap.starts;
     v.scrollLimit=std::max(0.f,starts.back()-visible);clamp(v);
     if(visible<=0)return;
-    p.rt->PushAxisAlignedClip(D2D1::RectF(l,y,w-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
-    if(v.rows.empty())p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l,y,w-20,y+28),15,secondary(v));
+    p.rt->PushAxisAlignedClip(D2D1::RectF(l-(cards?8:0),y,w-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
+    if(v.rows.empty()){if(cards)taskGlass(p,D2D1::RectF(l,y,std::min(w-18,l+170),y+34));p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l+(cards?8:0),y,w-20,y+28),15,secondary(v));}
     for(std::size_t i=visibleRow(v.rowWrap,v.offset);i<v.rows.size();++i){
         float yy=y+starts[i]-v.offset;if(yy>=bottom)break;
-        auto& row=v.rows[i];auto r=D2D1::RectF(l,yy+(height-22)/2,l+22,yy+(height+22)/2);
+        auto& row=v.rows[i];
+        if(cards){float right=v.popup?w-18:std::min(w-18,l+850.f-18);taskGlass(p,D2D1::RectF(l-7,yy+1,right,y+starts[i+1]-v.offset-3),!row.event.description.empty());}
+        auto r=D2D1::RectF(l,yy+(height-22)/2,l+22,yy+(height+22)/2);
         if(inside(v.hoverX,v.hoverY,r))p.fill(r,surface(),4);
-        p.border(r,accent(),4);if(row.done){p.line(r.left+5,r.top+5,r.right-5,r.bottom-5,fg(),1.5f);p.line(r.right-5,r.top+5,r.left+5,r.bottom-5,fg(),1.5f);}
+        p.border(r,cards?fg():accent(),4);if(row.done){p.line(r.left+5,r.top+5,r.right-5,r.bottom-5,fg(),1.5f);p.line(r.right-5,r.top+5,r.left+5,r.bottom-5,fg(),1.5f);}
         auto click=r;click.top=std::max(click.top,y);click.bottom=std::min(click.bottom,bottom);
         if(click.bottom>click.top)hit(v,click,[&v,i]{auto row=v.rows.at(i);{Store db(database);db.mark(row.event.id,row.date,!row.done);}refresh();});
-        auto nameColor=fg();if(row.done)nameColor.a=.62f;
+        float shadow=p.wallpaperInk;if(cards)p.wallpaperInk=0;
+        auto nameColor=fg();if(row.done)nameColor.a=cards?.76f:.62f;
         auto layout=wrapLayout(row.event.name,format.Get(),textRight-textX);
         float titleTop=yy+(height-wrapLine(font))/2;
         p.wrapped(layout.Get(),textX,titleTop,nameColor);
         if(!v.popup&&!row.event.description.empty()){
-            auto ink=secondary(v);ink.a*=row.done?.65f:.9f;
+            auto ink=secondary(v);ink.a*=cards?(row.done?.77f:.95f):(row.done?.65f:.9f);
             auto begin=v.actions.size();descriptionLayout(row.event.description,textRight-textX,&p,&v,&row,textX,titleTop+layoutHeight(layout.Get())+5,ink);
             for(std::size_t j=begin;j<v.actions.size();++j){v.actions[j].rect.top=std::max(v.actions[j].rect.top,y);v.actions[j].rect.bottom=std::min(v.actions[j].rect.bottom,bottom);}
         }
-        if(!v.popup){auto m=D2D1::RectF(w-52,yy+1,w-18,yy+height-1);if(inside(v.hoverX,v.hoverY,m))p.fill(m,surface(),5);p.text(L"⋯",m,17,muted(),false,true);
+        if(!v.popup){float menuRight=cards?std::min(w-18,l+850.f-18):w-18;auto m=D2D1::RectF(menuRight-34,yy+1,menuRight,yy+height-1);if(inside(v.hoverX,v.hoverY,m))p.fill(m,surface(),5);p.text(L"⋯",m,17,muted(),false,true);
             m.top=std::max(m.top,y);m.bottom=std::min(m.bottom,bottom);if(m.bottom>m.top)hit(v,m,[&v,i,m]{rowMenu(v,i,int(m.right*scale(v)),int((m.bottom+28)*scale(v)));});}
+        p.wallpaperInk=shadow;
     }
     p.rt->PopAxisAlignedClip();scrollbar(v,p,y,bottom,starts.back(),v.offset);
 }
 void drawToday(View& v,Paint& p){
     auto z=logical(v);float l=left(v);
+    bool glassHeader=v.wallpaperBitmap.Get()!=nullptr;
+    float oldShadow=p.wallpaperInk;
+    if(glassHeader){taskGlass(p,D2D1::RectF(l-7,7,std::min(z.width-58,l+305),94));p.wallpaperInk=0;}
     if(v.popup)p.text(tr(L"Today",L"Сегодня"),D2D1::RectF(l,10,z.width-18,44),23,fg(),true);else heading(v,p,tr(L"Today",L"Сегодня"));
     auto completed=std::count_if(v.rows.begin(),v.rows.end(),[](auto& r){return r.done;});
     int percent=v.rows.empty()?0:int(100.0*completed/v.rows.size()+.5);
@@ -230,7 +247,8 @@ void drawToday(View& v,Paint& p){
     }
     p.text(dateLabel(v.date),D2D1::RectF(l,v.rows.empty()&&!v.popup?56.f:65.f,z.width-22,v.rows.empty()&&!v.popup?80.f:88.f),14,secondary(v));
     if(!v.popup)button(v,p,addRect(v),L"+",[&v]{createEvent(v,today());},true,false,20);
-    drawRows(v,p,v.rows.empty()&&!v.popup?95.f:105.f,contentBottom(v),v.popup?31.f:45.f);
+    p.wallpaperInk=oldShadow;
+    drawRows(v,p,v.rows.empty()&&!v.popup?99.f:105.f,contentBottom(v),v.popup?31.f:45.f);
     if(v.popup)button(v,p,D2D1::RectF(z.width-113,z.height-43,z.width-18,z.height-12),tr(L"Open",L"Открыть"),[&v]{DestroyWindow(v.window);showMain();},true);
 }
 void chooseDate(View& v,Date d){stopScroll(v);if(v.selected==d)v.selected.reset();else v.selected=d;v.offset=0;load(v);}
