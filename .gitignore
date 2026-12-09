@@ -37,3 +37,6 @@ CMakeUserPresets.json
 
 # LLVM-MinGW local builds
 /build-llvm*/
+
+# Local clean-launch test copy
+/clean-test/
