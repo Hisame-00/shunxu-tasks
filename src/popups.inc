@@ -38,7 +38,8 @@ void popupPaint(PopupState& s){
         if(int(i)==s.hover||!s.menu)p.fill(r,int(i)==s.hover?selectedColor():surface(),5);
         if(!s.menu)p.border(r,lineColor(),5);
         if(s.menu)r.left+=10;
-        p.text(s.entries[i].second,r,16,fg(),false,!s.menu);
+        float font=16;if(!s.menu){float width=p.textWidth(s.entries[i].second,font);if(width>r.right-r.left-12)font=std::max(11.f,font*(r.right-r.left-12)/width);}
+        p.text(s.entries[i].second,r,font,fg(),false,!s.menu);
     }
     auto hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET)s.target.Reset();else require(hr);
 }
@@ -137,3 +138,15 @@ int messagePopup(HWND owner,const std::wstring& message,bool question){
 }
 void info(HWND owner,const std::wstring& message){try{messagePopup(owner,message,false);}catch(...){MessageBoxW(owner,message.c_str(),L"顺序 Tasks",MB_OK);}}
 bool confirm(HWND owner,const std::wstring& message){return messagePopup(owner,message,true)==1;}
+
+// Three explicit choices, close/Escape defaults to staying in Settings.
+SettingsDecision askUnsavedSettings(HWND owner){
+    PopupState state;state.width=420;state.height=148;
+    state.message=tr(L"You have unsaved settings. Save changes before leaving?",L"Есть несохранённые настройки. Сохранить изменения перед выходом?");
+    state.entries={{0,tr(L"Cancel",L"Отмена")},{2,tr(L"Discard",L"Не сохранять")},{1,tr(L"Save",L"Сохранить")}};
+    RECT r{};if(!owner||!GetWindowRect(owner,&r))SystemParametersInfoW(SPI_GETWORKAREA,0,&r,0);
+    UINT dpi=owner?GetDpiForWindow(owner):GetDpiForSystem();if(!dpi)dpi=96;
+    POINT pos{(r.left+r.right-int(state.width*dpi/96))/2,(r.top+r.bottom-int(state.height*dpi/96))/2};
+    auto result=runPopup(owner,state,pos,false);
+    return result==1?SettingsDecision::save:result==2?SettingsDecision::discard:SettingsDecision::cancel;
+}

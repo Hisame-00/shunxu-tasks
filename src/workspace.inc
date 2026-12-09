@@ -57,8 +57,42 @@ void search(View& v){
     }
     InvalidateRect(v.window,nullptr,FALSE);
 }
+bool settingsDirty(const View& v){
+    return !v.popup&&v.page==Page::settings&&(
+        v.draftAuto!=autostart||v.draftTray!=closeToTray||v.draftLight!=light||v.draftRu!=ru||
+        v.draftWeek!=firstWeekday||v.draftDarkShade!=darkShade||v.draftLightShade!=lightShade||
+        v.draftWallpaper!=wallpaperPresent||(v.wallpaperChanged&&v.draftWallpaper));
+}
+void resetSettingsDraft(View& v){
+    bool changed=v.wallpaperChanged;
+    v.draftAuto=autostart;v.draftTray=closeToTray;v.draftLight=light;v.draftRu=ru;v.draftWeek=firstWeekday;
+    v.draftDarkShade=darkShade;v.draftLightShade=lightShade;v.draftWallpaper=wallpaperPresent;
+    v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);v.expanded=-1;
+    if(changed)invalidateWallpapers();else repaintWallpaper();
+}
+void applySettings(View& v){
+    if(v.draftAuto!=autostart)changeStartup(v.draftAuto);
+    Store db(database);db.preference("autostart",v.draftAuto?"true":"false");autostart=v.draftAuto;
+    if(v.wallpaperChanged){db.wallpaper(v.newWallpaper);wallpaperPresent=db.hasWallpaper();}
+    db.preference("wallpaperShadeDark",std::to_string(v.draftDarkShade));db.preference("wallpaperShadeLight",std::to_string(v.draftLightShade));darkShade=v.draftDarkShade;lightShade=v.draftLightShade;
+    db.preference("theme",v.draftLight?"LIGHT":"DARK");db.preference("language",v.draftRu?"ru":"en");db.preference("closeToTray",v.draftTray?"true":"false");db.preference("firstWeekday",std::to_string(v.draftWeek));
+    if(v.wallpaperChanged||light!=v.draftLight)invalidateWallpapers();light=v.draftLight;ru=v.draftRu;closeToTray=v.draftTray;firstWeekday=v.draftWeek;
+    applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);
+    resetSettingsDraft(v);refresh();
+}
+bool resolveSettings(View& v,SettingsDecision decision){
+    if(!settingsDirty(v))return true;
+    if(decision==SettingsDecision::cancel)return false;
+    if(decision==SettingsDecision::save)applySettings(v);else resetSettingsDraft(v);
+    return true;
+}
+bool allowLeavingSettings(View& v){
+    if(!settingsDirty(v))return true;
+    return resolveSettings(v,askUnsavedSettings(v.window));
+}
 void navigate(View& v,Page page){
     bool leaving=v.page==Page::settings;
+    if(leaving&&page!=Page::settings&&!allowLeavingSettings(v))return;
     if(v.searchBox){DestroyWindow(v.searchBox);v.searchBox=nullptr;KillTimer(v.window,2);}if(v.searchFont){DeleteObject(v.searchFont);v.searchFont=nullptr;}
     stopScroll(v);v.page=page;v.offset=0;v.gridOffset=0;v.scrollLimit=0;v.gridLimit=0;
     if(page!=Page::calendar){std::vector<std::vector<Occurrence>>().swap(v.calendar);v.selected.reset();}
@@ -69,7 +103,7 @@ void navigate(View& v,Page page){
         if(v.searchBox){installEditShortcuts(v.searchBox);v.searchFont=CreateFontW(-int(16*scale(v)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         SendMessageW(v.searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v.searchFont),TRUE);SendMessageW(v.searchBox,EM_SETLIMITTEXT,256,0);SendMessageW(v.searchBox,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(tr(L"Find an event…",L"Найти событие…")));layoutSearch(v);SetFocus(v.searchBox);}
     }
-    if(page==Page::settings){v.draftDarkShade=darkShade;v.draftLightShade=lightShade;v.draftAuto=autostart;v.draftWallpaper=wallpaperPresent;v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);v.draftLight=light;v.draftRu=ru;v.draftTray=closeToTray;v.draftWeek=firstWeekday;v.expanded=-1;}
+    if(page==Page::settings)resetSettingsDraft(v);
     if(leaving){v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);invalidateWallpapers();}
     load(v);
 }
@@ -375,16 +409,9 @@ void drawSettings(View& v,Paint& p){
     button(v,p,D2D1::RectF(l,y,l+250,y+32),tr(L"Restore backup",L"Восстановить из копии"),[&v]{restoreBackup(v);},true);y+=37;
     p.text(tr(L"Manual backups contain local data and settings.",L"Только ручные копии. Копия содержит локальные данные и настройки."),D2D1::RectF(l,y,right,y+24),13,secondary(v));y+=35;
     float applyWidth=std::max(100.f,p.textWidth(tr(L"Apply",L"Применить"),15)+24),cancelWidth=std::max(94.f,p.textWidth(tr(L"Cancel",L"Отмена"),15)+24);
-    button(v,p,D2D1::RectF(right-applyWidth-cancelWidth-8,y,right-applyWidth-8,y+32),tr(L"Cancel",L"Отмена"),[&v]{navigate(v,Page::settings);},true);
+    button(v,p,D2D1::RectF(right-applyWidth-cancelWidth-8,y,right-applyWidth-8,y+32),tr(L"Cancel",L"Отмена"),[&v]{resetSettingsDraft(v);},true);
     button(v,p,D2D1::RectF(right-applyWidth,y,right,y+32),tr(L"Apply",L"Применить"),[&v]{
-        if(v.draftAuto!=autostart)changeStartup(v.draftAuto);
-        Store db(database);db.preference("autostart",v.draftAuto?"true":"false");autostart=v.draftAuto;
-        if(v.wallpaperChanged){db.wallpaper(v.newWallpaper);wallpaperPresent=db.hasWallpaper();}
-        db.preference("wallpaperShadeDark",std::to_string(v.draftDarkShade));db.preference("wallpaperShadeLight",std::to_string(v.draftLightShade));darkShade=v.draftDarkShade;lightShade=v.draftLightShade;
-        db.preference("theme",v.draftLight?"LIGHT":"DARK");db.preference("language",v.draftRu?"ru":"en");db.preference("closeToTray",v.draftTray?"true":"false");db.preference("firstWeekday",std::to_string(v.draftWeek));
-        if(v.wallpaperChanged||light!=v.draftLight)invalidateWallpapers();light=v.draftLight;ru=v.draftRu;closeToTray=v.draftTray;firstWeekday=v.draftWeek;
-        applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);
-        refresh();navigate(v,Page::settings);
+        applySettings(v);
     },true);
     p.rt->PopAxisAlignedClip();for(std::size_t i=startActions;i<v.actions.size();++i){auto& clipped=v.actions[i].rect;clipped.top=std::max(clipped.top,65.f);clipped.bottom=std::min(clipped.bottom,z.height-55);}
     v.scrollLimit=std::max(0.f,y+v.offset+50-(z.height-55));clamp(v);

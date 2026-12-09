@@ -133,6 +133,8 @@ std::wstring dateLabel(Date date){
 }
 void info(HWND owner,const std::wstring& message);
 bool confirm(HWND owner,const std::wstring& message);
+enum class SettingsDecision { cancel,save,discard };
+SettingsDecision askUnsavedSettings(HWND owner);
 int themedMenu(HWND owner,POINT point,const std::vector<std::pair<int,std::wstring>>& entries,bool alignRight=false);
 struct ClickGuard { HWND owner{};ULONGLONG until{};POINT point{}; } clickGuard;
 void guardAfterPopup(HWND owner){
@@ -307,6 +309,7 @@ void paint(View& v){
 void showView(View& v,bool popup);
 void showMain(){showView(mainView,false);navigate(mainView,Page::today);SetForegroundWindow(mainView.window);}
 void shutdown(){
+    if(!allowLeavingSettings(mainView))return;
     if(editor)DestroyWindow(editor);
     if(trayView.window)DestroyWindow(trayView.window);
     if(mainView.window){saveGeometry(mainView);DestroyWindow(mainView.window);}
@@ -423,7 +426,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             HDC dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,light?RGB(37,37,37):RGB(238,238,238));SetBkColor(dc,light?RGB(244,244,244):RGB(31,31,31));
             SetDCBrushColor(dc,light?RGB(244,244,244):RGB(31,31,31));return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }break;
-        case WM_CLOSE:if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
+        case WM_CLOSE:if(!v->popup&&!allowLeavingSettings(*v))return 0;if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
         case WM_DESTROY:if(!v->popup)clearTaskbarIdentity(w);break;
         case WM_NCDESTROY:if(v->page==Page::settings){v->page=Page::today;v->wallpaperChanged=false;invalidateWallpapers();}if(clickGuard.owner==w)clickGuard={};v->draggingShade=v->leftPressed=false;KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
         }
@@ -465,7 +468,7 @@ LRESULT CALLBACK hostProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             else if(lp==WM_RBUTTONUP){
                 POINT p{};GetCursorPos(&p);
                 int cmd=themedMenu(w,p,{{1,tr(L"Open",L"Открыть")},{4,tr(L"Settings",L"Настройки")},{2,tr(L"Exit",L"Выход")}},true);
-                if(cmd==1){if(trayView.window)DestroyWindow(trayView.window);showMain();}else if(cmd==4){showView(mainView,false);navigate(mainView,Page::settings);}else if(cmd==2)shutdown();
+                if(cmd==1){if(trayView.window)DestroyWindow(trayView.window);showMain();}else if(cmd==4){showView(mainView,false);if(mainView.page!=Page::settings)navigate(mainView,Page::settings);}else if(cmd==2)shutdown();
             }return 0;
         }
         if(message==WM_DESTROY){if(trayReady)Shell_NotifyIconW(NIM_DELETE,&tray);if(trayGlyph)DestroyIcon(trayGlyph);releaseBrand();PostQuitMessage(0);return 0;}
@@ -579,7 +582,13 @@ int uiSmoke(const std::filesystem::path& directory){
         navigate(mainView,Page::settings);redraw(mainView);auto oldBitmap=mainView.wallpaperBitmap.Get();auto oldTray=trayView.wallpaperBitmap.Get();int savedShade=visibleShade();
         if(light)mainView.draftLightShade=77;else mainView.draftDarkShade=77;
         redraw(mainView);redraw(trayView);checkUi(visibleShade()==77&&mainView.wallpaperBitmap.Get()==oldBitmap&&trayView.wallpaperBitmap.Get()==oldTray,"Immediate shade preview preserves bitmaps");
-        navigate(mainView,Page::today);redraw(mainView);checkUi(visibleShade()==savedShade,"Cancel shade on navigation");
+        checkUi(settingsDirty(mainView),"Shade marks settings dirty");
+        checkUi(!resolveSettings(mainView,SettingsDecision::cancel)&&visibleShade()==77&&mainView.page==Page::settings,"Cancel leave retains draft");
+        checkUi(resolveSettings(mainView,SettingsDecision::discard)&&!settingsDirty(mainView)&&visibleShade()==savedShade,"Discard restores shade");
+        if(light)mainView.draftLightShade=63;else mainView.draftDarkShade=63;
+        checkUi(resolveSettings(mainView,SettingsDecision::save)&&!settingsDirty(mainView)&&visibleShade()==63,"Save before leaving");
+        {Store db(database);checkUi(db.preference(light?"wallpaperShadeLight":"wallpaperShadeDark")=="63","Save persists shade");}
+        navigate(mainView,Page::today);redraw(mainView);checkUi(visibleShade()==63,"Navigation retains saved shade");
         {Store db(database);db.preference("wallpaperShadeDark","44");db.preference("wallpaperShadeLight","61");}readSettings();checkUi(darkShade==44&&lightShade==61,"Saved theme shades");
         DestroyWindow(trayView.window);
         checkUi(!trayView.wallpaperBitmap.Get()&&!trayView.wallpaperAttempted,"Tray wallpaper retained after close");
