@@ -8,7 +8,7 @@ No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.1.0-dev (development branch; not a public release)**
+**Version 1.1.0**
 
 ## Features
 
@@ -16,7 +16,12 @@ English and Russian languages. Light and dark themes.
 - Daily, weekly, monthly and yearly recurrence, until completed, or no repeat.
 - Tasks that carry forward until completed; undoing completion resumes them.
 - Independent completion for each date; historical versions preserved when editing.
-- Compact editor, shared custom wallpaper in the main window and tray popup, persistent tray and optional Windows autostart.
+- Separate event titles and optional descriptions, with multiline editing and no application-defined character limit.
+- Native Markdown formatting: headings, emphasis, strikethrough, lists, inline code and pipe tables.
+- Search across event titles and descriptions.
+- Frosted task cards over custom wallpapers, theme-aware dialogs and scrollbars.
+- Live wallpaper dimming and horizontal/vertical positioning, with Apply, Revert and unsaved-settings confirmation.
+- Persistent tray with shared wallpaper and optional Windows autostart.
 - Local database and manual backups.
 
 ## System requirements
@@ -37,6 +42,8 @@ Backup files are stored in `backups/` by default.
 Exit from the tray before replacing the EXE or moving the folder.
 
 Keep `native-data/` to retain settings and events when upgrading.
+
+**Upgrading from 1.0.0:** create a backup before replacing the EXE. Version 1.1.0 upgrades the database schema automatically and preserves existing events, completion history and settings. The upgraded database is not readable by 1.0.0. To return to 1.0.0, use the pre-upgrade backup; changes made after upgrading will not be in that backup.
 
 Do not copy a live database while the app is running (use the backup feature).
 
@@ -79,7 +86,9 @@ See [verification](docs/verification.md) and [distribution notes](docs/distribut
 
 Данные сохраняются в `native-data/`, резервные копии — в `backups/` по умолчанию.
 
-Перед обновлением полностью выйдите через трей, замените EXE и сохраните папку данных.
+Версия 1.1.0 добавляет отдельные названия и описания событий, Markdown с таблицами, поиск по описаниям, стеклянные карточки, регулировку приглушения и положения обоев, предупреждение о несохранённых настройках и обновлённые элементы интерфейса.
+
+Перед обновлением создайте резервную копию, полностью выйдите через трей, замените EXE и сохраните папку данных. Структура базы обновляется автоматически. Версия 1.0.0 не сможет открыть обновлённую базу; для возврата к ней потребуется резервная копия, сделанная до обновления.
 
 Программа не использует облачные сервисы, не требует регистрации, установки или подключения к интернету.
 
