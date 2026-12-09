@@ -8,7 +8,7 @@ No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.0.0-beta.5**
+**Version 1.0.0-beta.6**
 
 ## Features
 
@@ -21,12 +21,12 @@ English and Russian languages. Light and dark themes.
 
 ## System requirements
 
-- Windows 11 x64 (tested with the previous development build).
+- Windows 11 x64 (tested locally).
 - Windows 10 22H2 x64 — compatibility not yet verified.
 
 ## Run
 
-Download `Shunxu-Tasks.exe` from Releases when available. Place it in a writable folder and run it. No archive extraction is required. The full license and NOTICE are available offline in Settings → License.
+Download `Shunxu-Tasks.exe` from [Releases](https://github.com/Hisame-00/shunxu-tasks/releases). Place it in a writable folder and run it. No archive extraction is required. The full license, NOTICE and third-party notices are available offline in Settings → License.
 
 No Java or separately installed runtime is required.
 
@@ -46,18 +46,28 @@ The executable is unsigned. Windows SmartScreen may display a warning.
 
 ## Build from source
 
-- A properly licensed MSVC toolchain (e.g. Visual Studio Community for eligible individual developers) with Desktop development with C++.
-- Windows SDK with WinSQLite.
-- CMake 4.2 or newer for Visual Studio 2026.
+Release toolchain:
+
+- [LLVM-MinGW 20261202](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261202), UCRT x86_64 (LLVM 23.1.7).
+- CMake 3.24 or newer and Ninja.
+- Windows SDK 10.0.26100.0 with the x64 WinSQLite headers and import library.
+
+Add the LLVM-MinGW `bin` directory and Ninja to PATH. Adjust the SDK path if necessary.
 
 ```powershell
-cmake -S . -B build -A x64
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
-cmake --install build --config Release --prefix package
+cmake -S . -B build-llvm -G Ninja `
+    -DCMAKE_CXX_COMPILER=clang++.exe `
+    -DCMAKE_BUILD_TYPE=Release `
+    "-DSHUNXU_WINSDK_ROOT=C:/Program Files (x86)/Windows Kits/10" `
+    -DSHUNXU_WINSDK_VERSION=10.0.26100.0
+cmake --build build-llvm --parallel
+ctest --test-dir build-llvm --output-on-failure
+cmake --install build-llvm --prefix package
 ```
 
-The install command stages the executable, license and documentation in `package/`. The Windows workflow checks the executable and tests the interface in both themes using isolated test data.
+The executable is `build-llvm/Shunxu-Tasks.exe`. The install command also stages documentation and notices. Release builds statically link the LLVM/MinGW runtime and use Windows system DLLs. No separate runtime installation is required on supported Windows systems.
+
+MSVC remains an optional development toolchain, subject to its own licensing terms. The published release build uses LLVM-MinGW.
 
 See [verification](docs/verification.md) and [distribution notes](docs/distribution.md).
 
@@ -65,7 +75,7 @@ See [verification](docs/verification.md) and [distribution notes](docs/distribut
 
 Минималистичный локальный портативный органайзер для Windows.
 
-Скачайте `Shunxu-Tasks.exe` из Releases, поместите в доступную для записи папку и запустите. Полный текст лицензии и NOTICE доступен без интернета в Настройки → Лицензия.
+Скачайте `Shunxu-Tasks.exe` из Releases, поместите в доступную для записи папку и запустите. Полный текст лицензии, NOTICE и уведомления о сторонних компонентах доступны без интернета в Настройки → Лицензия.
 
 Данные сохраняются в `native-data/`, резервные копии — в `backups/` по умолчанию.
 
@@ -77,7 +87,7 @@ See [verification](docs/verification.md) and [distribution notes](docs/distribut
 
 The project source code is licensed under the Apache License 2.0, to the extent of the rights held by the project copyright holder.
 
-See [LICENSE](LICENSE), [NOTICE](NOTICE) and [distribution notes](docs/distribution.md) for details.
+See [LICENSE](LICENSE), [NOTICE](NOTICE), [third-party notices](THIRD_PARTY_NOTICES.txt) and [distribution notes](docs/distribution.md) for details.
 
 Copyright © 2026 Hisame-00.
 
