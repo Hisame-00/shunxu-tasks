@@ -141,6 +141,29 @@ void drawWallpaper(View& v,Paint& p){
         p.frostBrush->SetOpacity(1-shade);
     }
 }
+// Popup glass uses the owner's existing blurred photo, not desktop capture.
+FrostImage popupFrost(HWND owner){
+    if(owner==trayView.window)return trayView.frostImage;
+    if(owner==mainView.window||owner==editor)return mainView.frostImage;
+    return {};
+}
+void paintPopupGlass(Paint& p,ComPtr<ID2D1Bitmap>& bitmap,const FrostImage& image,float width,float height){
+    if(width<=0||height<=0)return;
+    auto r=D2D1::RectF(0,0,width,height);
+    if(!bitmap&&!image.pixels.empty())bitmap=frostBitmap(p.rt,image);
+    if(bitmap){
+        auto sz=bitmap->GetSize();auto crop=wallpaperCrop(sz.width,sz.height,width,height,visibleWallpaperX(),visibleWallpaperY());
+        p.rt->DrawBitmap(bitmap.Get(),r,1,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,crop);
+        p.fill(r,light?D2D1::ColorF(.97f,.97f,.97f,.84f):D2D1::ColorF(.075f,.085f,.095f,.82f));
+    }else{
+        ComPtr<ID2D1GradientStopCollection> stops;ComPtr<ID2D1LinearGradientBrush> brush;
+        D2D1_GRADIENT_STOP colors[]={{0,color(0x30363c,0xffffff)},{1,color(0x1d2024,0xe6e8e9)}};
+        require(p.rt->CreateGradientStopCollection(colors,2,stops.GetAddressOf()));
+        require(p.rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0,0),D2D1::Point2F(width,height)),stops.Get(),brush.GetAddressOf()));
+        p.rt->FillRectangle(r,brush.Get());
+    }
+    p.border(D2D1::RectF(.5f,.5f,width-.5f,height-.5f),light?D2D1::ColorF(.3f,.3f,.3f,.26f):D2D1::ColorF(1,1,1,.23f),7);
+}
 void changeStartup(bool on){
     HKEY key{};if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)throw std::runtime_error("Startup registry unavailable");
     LSTATUS result=ERROR_SUCCESS;

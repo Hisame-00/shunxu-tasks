@@ -263,8 +263,12 @@ LRESULT CALLBACK editSubclass(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DW
     if(msg==WM_CHAR&&wp==VK_RETURN&&(GetWindowLongPtrW(w,GWL_STYLE)&ES_MULTILINE)){
         SendMessageW(w,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(L"\r\n"));return 0;
     }
+    bool multiline=(GetWindowLongPtrW(w,GWL_STYLE)&ES_MULTILINE)!=0;
+    if(multiline&&msg==WM_MOUSEWHEEL){int delta=GET_WHEEL_DELTA_WPARAM(wp);SendMessageW(w,EM_LINESCROLL,0,-delta*3/WHEEL_DELTA);InvalidateRect(GetParent(w),nullptr,FALSE);return 0;}
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(w,editSubclass,id);
-    return DefSubclassProc(w,msg,wp,lp);
+    auto result=DefSubclassProc(w,msg,wp,lp);
+    if(multiline&&(msg==WM_KEYDOWN||msg==WM_CHAR||msg==EM_LINESCROLL||msg==WM_LBUTTONUP||msg==EM_REPLACESEL))InvalidateRect(GetParent(w),nullptr,FALSE);
+    return result;
 }
 void installEditShortcuts(HWND w){if(!SetWindowSubclass(w,editSubclass,1,0))throw std::runtime_error("Text shortcut initialization failed");}
 constexpr float top=135,rowHeight=35;
@@ -541,6 +545,8 @@ int uiSmoke(const std::filesystem::path& directory){
         SetWindowTextW(mainView.searchBox,L"Description needle");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search description");
         navigate(mainView,Page::settings);redraw(mainView);mainView.expanded=2;redraw(mainView);mainView.expanded=-1;
         navigate(mainView,Page::today);createEvent(mainView,d);checkUi(editor!=nullptr,"Editor not created");verifyEditShortcuts(form.name);checkUi(form.description!=nullptr,"Description editor missing");verifyEditShortcuts(form.description);
+        checkUi(!(GetWindowLongPtrW(form.description,GWL_STYLE)&WS_VSCROLL),"Native white scrollbar disabled");
+        SetWindowTextW(form.description,L"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9");checkUi(fieldScroll(form.description,145,207).limit>0,"Themed scrollbar detects overflow");
         for(HWND field:{form.name,form.description}){
             SetWindowTextW(field,L"First");SendMessageW(field,EM_SETSEL,5,5);
             MSG key{};key.hwnd=field;key.message=WM_KEYDOWN;key.wParam=VK_RETURN;
@@ -608,6 +614,8 @@ int uiSmoke(const std::filesystem::path& directory){
             checkUi(mainPixels.width==width&&mainPixels.height==2&&trayPixels.width==width&&trayPixels.height==2,"Wallpaper replacement not synchronized");
         };
         setWallpaper(2);setWallpaper(3);
+        createEvent(mainView,d);checkUi(editor!=nullptr,"Glass editor not created");InvalidateRect(editor,nullptr,FALSE);UpdateWindow(editor);
+        checkUi(form.frostTexture.Get()!=nullptr&&renderFailures==0,"Editor frosted backdrop");DestroyWindow(editor);
         navigate(mainView,Page::settings);redraw(mainView);auto oldBitmap=mainView.wallpaperBitmap.Get();auto oldTray=trayView.wallpaperBitmap.Get();int savedShade=visibleShade();
         if(light)mainView.draftLightShade=77;else mainView.draftDarkShade=77;
         redraw(mainView);redraw(trayView);checkUi(visibleShade()==77&&mainView.wallpaperBitmap.Get()==oldBitmap&&trayView.wallpaperBitmap.Get()==oldTray,"Immediate shade preview preserves bitmaps");

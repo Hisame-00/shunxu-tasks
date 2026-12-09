@@ -7,6 +7,7 @@ struct PopupState {
     std::wstring message;
     std::vector<std::pair<int,std::wstring>> entries;
     ComPtr<ID2D1HwndRenderTarget> target;
+    FrostImage frost;ComPtr<ID2D1Bitmap> frostTexture;
     float width{},height{};
 };
 D2D1_RECT_F popupButton(const PopupState& s,std::size_t i){
@@ -20,10 +21,10 @@ void popupPaint(PopupState& s){
         require(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,D2D1::PixelFormat(),float(s.dpi),float(s.dpi)),
             D2D1::HwndRenderTargetProperties(s.window,D2D1::SizeU(UINT(r.right),UINT(r.bottom))),s.target.GetAddressOf()));
     }
-    auto rt=s.target.Get();rt->BeginDraw();rt->Clear(color(0x1f1f1f,0xf4f4f4));Paint p(rt);
+    auto rt=s.target.Get();rt->BeginDraw();rt->Clear(color(0x1f1f1f,0xf4f4f4));Paint p(rt);paintPopupGlass(p,s.frostTexture,s.frost,s.width,s.height);
     p.border(D2D1::RectF(.5f,.5f,s.width-.5f,s.height-.5f),lineColor(),5);
     if(!s.menu){
-        p.fill(D2D1::RectF(0,0,s.width,28),color(0x171717,0xe8e8e8));
+        p.fill(D2D1::RectF(0,0,s.width,28),light?D2D1::ColorF(1,1,1,.26f):D2D1::ColorF(0,0,0,.22f));
         p.text(L"顺序 Tasks",D2D1::RectF(10,0,s.width-45,28),15,fg());
         auto r=D2D1::RectF(s.width-44,0,s.width,28);
         if(s.hover==-2)p.fill(r,D2D1::ColorF(0xb73535));
@@ -41,7 +42,7 @@ void popupPaint(PopupState& s){
         float font=16;if(!s.menu){float width=p.textWidth(s.entries[i].second,font);if(width>r.right-r.left-12)font=std::max(11.f,font*(r.right-r.left-12)/width);}
         p.text(s.entries[i].second,r,font,fg(),false,!s.menu);
     }
-    auto hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET)s.target.Reset();else require(hr);
+    auto hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET){s.frostTexture.Reset();s.target.Reset();}else require(hr);
 }
 LRESULT CALLBACK popupProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
     if(message==WM_NCCREATE){
@@ -52,7 +53,7 @@ LRESULT CALLBACK popupProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
     if(!s)return DefWindowProcW(w,message,wp,lp);
     switch(message){
         case WM_ERASEBKGND:return 1;
-        case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(w,&ps);try{popupPaint(*s);}catch(...){++renderFailures;s->target.Reset();}EndPaint(w,&ps);return 0;}
+        case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(w,&ps);try{popupPaint(*s);}catch(...){++renderFailures;s->frostTexture.Reset();s->target.Reset();}EndPaint(w,&ps);return 0;}
         case WM_MOUSEMOVE:{
             float x=GET_X_LPARAM(lp)*96.f/s->dpi,y=GET_Y_LPARAM(lp)*96.f/s->dpi;
             int next=-1;if(!s->menu&&x>=s->width-44&&y<28)next=-2;
@@ -84,12 +85,13 @@ LRESULT CALLBACK popupProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         case WM_ACTIVATE:if(s->menu&&LOWORD(wp)==WA_INACTIVE){DestroyWindow(w);return 0;}break;
         case WM_NCHITTEST:{if(!s->menu){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(w,&p);if(p.y<28.f*s->dpi/96&&p.x<(s->width-44)*s->dpi/96)return HTCAPTION;}return HTCLIENT;}
         case WM_CLOSE:DestroyWindow(w);return 0;
-        case WM_NCDESTROY:s->target.Reset();s->finished=true;s->window=nullptr;break;
+        case WM_NCDESTROY:s->frostTexture.Reset();s->target.Reset();s->finished=true;s->window=nullptr;break;
     }
     return DefWindowProcW(w,message,wp,lp);
 }
 int runPopup(HWND owner,PopupState& state,POINT point,bool right){
     if(popupActive)return 0;
+    state.frost=popupFrost(owner);
     struct Active {Active(){popupActive=true;}~Active(){popupActive=false;}} active;
     static bool registered=false;
     if(!registered){
