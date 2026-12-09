@@ -13,6 +13,7 @@ struct Event {
     Date start{};
     Repeat repeat{Repeat::once};
     unsigned weekdays{}; // bit 0 = Monday, bit 6 = Sunday
+    std::string description{}; // Optional source text (Markdown); versioned with the event.
 };
 struct Occurrence { Event event; Date date; bool done{}; };
 Date make_date(int year,unsigned month,unsigned day);

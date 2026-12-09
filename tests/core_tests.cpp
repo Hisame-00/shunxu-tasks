@@ -18,7 +18,7 @@
 using namespace shunxu;
 using namespace std::chrono;
 static void require(bool value,const char* reason){if(!value)throw std::runtime_error(reason);}
-static void schema3Fixture(const std::filesystem::path& path){
+static void legacyFixture(const std::filesystem::path& path,int schema=3){
     sqlite3* db=nullptr;auto utf8=path.u8string();
     auto rc=sqlite3_open_v2(reinterpret_cast<const char*>(utf8.c_str()),&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,nullptr);
     if(rc==SQLITE_OK)rc=sqlite3_exec(db,R"sql(
@@ -36,8 +36,19 @@ INSERT INTO preferences VALUES('language','ru');
 INSERT INTO wallpaper VALUES(1,X'010203');
 PRAGMA user_version=3;
 )sql",nullptr,nullptr,nullptr);
+    if(rc==SQLITE_OK&&schema==4)rc=sqlite3_exec(db,R"sql(
+PRAGMA foreign_keys=OFF;
+BEGIN;
+CREATE TABLE events_new(id INTEGER PRIMARY KEY,name TEXT NOT NULL,start TEXT NOT NULL,repeat INTEGER NOT NULL CHECK(repeat BETWEEN 0 AND 5),weekdays INTEGER NOT NULL CHECK(weekdays BETWEEN 0 AND 127));
+INSERT INTO events_new SELECT * FROM events;
+DROP TABLE events;
+ALTER TABLE events_new RENAME TO events;
+PRAGMA user_version=4;
+COMMIT;
+PRAGMA foreign_keys=ON;
+)sql",nullptr,nullptr,nullptr);
     if(db)sqlite3_close(db);
-    require(rc==SQLITE_OK,"create schema 3 fixture");
+    require(rc==SQLITE_OK,"create legacy fixture");
 }
 int main(){
     try{
@@ -111,7 +122,7 @@ int main(){
         }
         // Open a pre-upgrade database and restore an untouched pre-upgrade backup.
         auto old=path;old+=".v3";auto oldBackup=path;oldBackup+=".v3backup";
-        schema3Fixture(old);schema3Fixture(oldBackup);
+        legacyFixture(old);legacyFixture(oldBackup);
         {
             Store db(old);
             require(db.day(d).size()==1&&db.day(d).front().event.id==7&&db.day(d).front().done,"upgrade preserves identity and mark");
@@ -123,6 +134,40 @@ int main(){
             require(db.day(d+days{1}).size()==1,"restored database accepts carry");
         }
         {Store db(old);require(db.day(d).size()==2,"reopen upgraded database");}
+        // Stable 1.0.0 (schema 4) and new descriptions: preserve UTF-8, Markdown,
+        // long titles, version history, completion and backup semantics.
+        auto old4=path;old4+=".v4";auto old4Backup=path;old4Backup+=".v4backup";
+        auto descBackup=path;descBackup+=".v5backup";
+        legacyFixture(old4,4);legacyFixture(old4Backup,4);
+        const std::string longTitle=std::string(5000,'a')+" Конец";
+        const std::string markdown="**Жирный**\n| Name | Note |\n|---|---|\n| Alex | Test |\n"+std::string(9000,'b');
+        {
+            Store db(old4);
+            require(db.day(d).front().event.description.empty(),"legacy description is empty");
+            require(db.day(d).front().event.id==7&&db.day(d).front().done,"v4 identity and completion");
+            require(db.preference("language")=="ru"&&db.wallpaper()==std::vector<unsigned char>({1,2,3}),"v4 preferences and wallpaper");
+            auto changed=*db.current(7,d);changed.name=longTitle;changed.description=markdown;
+            db.edit(changed,d+days{1});
+            require(db.current(7,d)->name=="Original"&&db.current(7,d)->description.empty(),"old version remains unchanged");
+            require(db.current(7,d+days{1})->name==longTitle&&db.current(7,d+days{1})->description==markdown,"long text and Markdown round trip");
+            require(db.versions().back().event.description==markdown&&db.events().front().description==markdown,"version and latest descriptions");
+            require(db.day(d+days{1}).front().event.description==markdown,"occurrence description");
+            auto extra=db.add({0,"New",d+days{2},Repeat::once,0,markdown});
+            require(db.current(extra,d+days{2})->description==markdown,"new event description");
+            db.mark(extra,d+days{2},true);
+            db.backup(descBackup);
+            db.restore(old4Backup);
+            require(db.day(d).size()==1&&db.day(d).front().done&&db.current(7,d)->description.empty(),"restore v4 backup");
+            db.restore(descBackup);
+            require(db.current(7,d+days{1})->description==markdown&&db.current(extra,d+days{2})->description==markdown,"restore v5 descriptions");
+            auto rows=db.day(d+days{2});
+            require(std::any_of(rows.begin(),rows.end(),[&](const auto& r){return r.event.id==extra&&r.done;}),"restore v5 completion");
+            auto invalid=changed;invalid.description=std::string("x\0y",3);
+            bool rejected=false;try{db.edit(invalid,d+days{1});}catch(const std::invalid_argument&){rejected=true;}
+            require(rejected&&db.current(7,d+days{1})->description==markdown,"invalid description preserves data");
+        }
+        {Store db(old4);require(db.current(7,d+days{1})->description==markdown,"description persists after reopen");}
+        std::filesystem::remove(old4);std::filesystem::remove(old4Backup);std::filesystem::remove(descBackup);
         std::filesystem::remove(old);std::filesystem::remove(oldBackup);
         std::filesystem::remove(corrupt);
         std::filesystem::remove(snapshot);

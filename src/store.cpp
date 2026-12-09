@@ -16,6 +16,7 @@
 #include <unordered_set>
 #include <map>
 #include <algorithm>
+#include <limits>
 namespace shunxu {
 namespace {
 void check(int rc,sqlite3* db){
@@ -27,14 +28,17 @@ struct Statement {
     Statement(sqlite3* d,const char* sql):db(d){check(sqlite3_prepare_v2(d,sql,-1,&s,nullptr),d);}
     ~Statement(){sqlite3_finalize(s);}
     Statement(const Statement&)=delete;
-    void text(int i,const std::string& v){check(sqlite3_bind_text(s,i,v.data(),static_cast<int>(v.size()),SQLITE_TRANSIENT),db);}
+    void text(int i,const std::string& v){
+        if(v.size()>static_cast<std::size_t>(std::numeric_limits<int>::max()))throw std::length_error("Text exceeds SQLite binding capacity");
+        check(sqlite3_bind_text(s,i,v.data(),static_cast<int>(v.size()),SQLITE_TRANSIENT),db);
+    }
     void integer(int i,std::int64_t v){check(sqlite3_bind_int64(s,i,v),db);}
     bool next(){int rc=sqlite3_step(s);if(rc==SQLITE_ROW)return true;if(rc==SQLITE_DONE)return false;throw std::runtime_error(sqlite3_errmsg(db));}
     std::string string(int i){auto p=sqlite3_column_text(s,i);return p?std::string(reinterpret_cast<const char*>(p),static_cast<std::size_t>(sqlite3_column_bytes(s,i))):std::string{};}
     std::int64_t number(int i){return sqlite3_column_int64(s,i);}
 };
 Event read(Statement& q){
-    Event e{q.number(0),q.string(1),parse_date(q.string(2)),static_cast<Repeat>(q.number(3)),static_cast<unsigned>(q.number(4))};
+    Event e{q.number(0),q.string(1),parse_date(q.string(2)),static_cast<Repeat>(q.number(3)),static_cast<unsigned>(q.number(4)),q.string(5)};
     validate(e);return e;
 }
 void migrateCarry(sqlite3* db){
@@ -51,6 +55,17 @@ void migrateCarry(sqlite3* db){
     }catch(...){sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr);sqlite3_exec(db,"PRAGMA foreign_keys=ON",nullptr,nullptr,nullptr);throw;}
     exec(db,"PRAGMA foreign_keys=ON");
 }
+void migrateDescription(sqlite3* db){
+    // Schema 5: add optional text without rewriting existing names or version history.
+    exec(db,"BEGIN IMMEDIATE");
+    try{
+        exec(db,"ALTER TABLE events ADD COLUMN description TEXT NOT NULL DEFAULT '';"
+                "ALTER TABLE event_versions ADD COLUMN description TEXT NOT NULL DEFAULT '';"
+                "PRAGMA user_version=5;");
+        {Statement integrity(db,"PRAGMA foreign_key_check");if(integrity.next())throw std::runtime_error("Invalid references after description upgrade");}
+        exec(db,"COMMIT");
+    }catch(...){sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
+}
 }
 Store::Store(const std::filesystem::path& path){
     if(!path.parent_path().empty())std::filesystem::create_directories(path.parent_path());
@@ -59,11 +74,12 @@ Store::Store(const std::filesystem::path& path){
     try{
         check(rc,db_);check(sqlite3_busy_timeout(db_,3000),db_);
         exec(db_,"PRAGMA foreign_keys=ON");
-        int schema=0;{Statement version(db_,"PRAGMA user_version");if(!version.next()||version.number(0)>4)throw std::runtime_error("Unsupported native schema");schema=int(version.number(0));}
+        int schema=0;{Statement version(db_,"PRAGMA user_version");if(!version.next()||version.number(0)>5)throw std::runtime_error("Unsupported native schema");schema=int(version.number(0));}
         if(schema>=3){
             {Statement tables(db_,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('events','event_versions','completion','preferences','wallpaper')");
             if(!tables.next()||tables.number(0)!=5)throw std::runtime_error("Not a native database");}
             if(schema==3)migrateCarry(db_);
+            if(schema<5)migrateDescription(db_);
             return;
         }
         // Reject unrelated databases instead of modifying them.
@@ -77,28 +93,28 @@ Store::Store(const std::filesystem::path& path){
         exec(db_,"CREATE TABLE IF NOT EXISTS event_versions(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,effective TEXT NOT NULL,name TEXT NOT NULL,start TEXT NOT NULL,repeat INTEGER NOT NULL,weekdays INTEGER NOT NULL,PRIMARY KEY(event_id,effective));"
                  "INSERT OR IGNORE INTO event_versions(event_id,effective,name,start,repeat,weekdays) SELECT id,start,name,start,repeat,weekdays FROM events WHERE NOT EXISTS(SELECT 1 FROM event_versions v WHERE v.event_id=events.id);");
         exec(db_,"CREATE TABLE IF NOT EXISTS wallpaper(id INTEGER PRIMARY KEY CHECK(id=1),content BLOB NOT NULL);PRAGMA user_version=3;");
-        exec(db_,"COMMIT");migrateCarry(db_);
+        exec(db_,"COMMIT");migrateCarry(db_);migrateDescription(db_);
     }catch(...){if(db_){sqlite3_close(db_);db_=nullptr;}throw;}
 }
 Store::~Store(){if(db_)sqlite3_close(db_);}
 std::int64_t Store::add(const Event& e){
     validate(e);exec(db_,"BEGIN IMMEDIATE");
     try{
-        Statement q(db_,"INSERT INTO events(name,start,repeat,weekdays) VALUES(?,?,?,?)");
-        q.text(1,e.name);q.text(2,date_string(e.start));q.integer(3,int(e.repeat));q.integer(4,e.weekdays);q.next();
+        Statement q(db_,"INSERT INTO events(name,start,repeat,weekdays,description) VALUES(?,?,?,?,?)");
+        q.text(1,e.name);q.text(2,date_string(e.start));q.integer(3,int(e.repeat));q.integer(4,e.weekdays);q.text(5,e.description);q.next();
         auto id=sqlite3_last_insert_rowid(db_);
-        Statement v(db_,"INSERT INTO event_versions(event_id,effective,name,start,repeat,weekdays) VALUES(?,?,?,?,?,?)");
-        v.integer(1,id);v.text(2,date_string(e.start));v.text(3,e.name);v.text(4,date_string(e.start));v.integer(5,int(e.repeat));v.integer(6,e.weekdays);v.next();
+        Statement v(db_,"INSERT INTO event_versions(event_id,effective,name,start,repeat,weekdays,description) VALUES(?,?,?,?,?,?,?)");
+        v.integer(1,id);v.text(2,date_string(e.start));v.text(3,e.name);v.text(4,date_string(e.start));v.integer(5,int(e.repeat));v.integer(6,e.weekdays);v.text(7,e.description);v.next();
         exec(db_,"COMMIT");return id;
     }catch(...){sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
 }
 std::vector<Event> Store::events()const{
-    Statement q(db_,"SELECT event_id,name,start,repeat,weekdays FROM event_versions v WHERE effective=(SELECT MAX(effective) FROM event_versions x WHERE x.event_id=v.event_id) ORDER BY event_id");
+    Statement q(db_,"SELECT event_id,name,start,repeat,weekdays,description FROM event_versions v WHERE effective=(SELECT MAX(effective) FROM event_versions x WHERE x.event_id=v.event_id) ORDER BY event_id");
     std::vector<Event> out;while(q.next())out.push_back(read(q));return out;
 }
 std::vector<Store::Version> Store::versions()const{
-    Statement q(db_,"SELECT event_id,name,start,repeat,weekdays,effective FROM event_versions ORDER BY event_id,effective");
-    std::vector<Version> out;while(q.next())out.push_back({read(q),parse_date(q.string(5))});return out;
+    Statement q(db_,"SELECT event_id,name,start,repeat,weekdays,description,effective FROM event_versions ORDER BY event_id,effective");
+    std::vector<Version> out;while(q.next())out.push_back({read(q),parse_date(q.string(6))});return out;
 }
 std::vector<Store::Window> Store::schedule(Date last)const{
     auto all=versions();std::vector<Window> out;
@@ -121,7 +137,7 @@ std::vector<Store::Window> Store::schedule(Date last)const{
     return out;
 }
 std::optional<Event> Store::current(std::int64_t id,Date date)const{
-    Statement q(db_,"SELECT event_id,name,start,repeat,weekdays FROM event_versions WHERE event_id=? AND effective<=? ORDER BY effective DESC LIMIT 1");
+    Statement q(db_,"SELECT event_id,name,start,repeat,weekdays,description FROM event_versions WHERE event_id=? AND effective<=? ORDER BY effective DESC LIMIT 1");
     q.integer(1,id);q.text(2,date_string(date));if(q.next())return read(q);return {};
 }
 void Store::edit(const Event& e,Date effective){
@@ -135,8 +151,8 @@ void Store::edit(const Event& e,Date effective){
         {Statement marks(db_,"SELECT day FROM completion WHERE event_id=? AND day>=?");marks.integer(1,e.id);marks.text(2,date_string(effective));
         while(marks.next())if(!occurs(e,parse_date(marks.string(0))))throw std::invalid_argument("Edit conflicts with completed occurrence");}
         Statement del(db_,"DELETE FROM event_versions WHERE event_id=? AND effective>=?");del.integer(1,e.id);del.text(2,date_string(effective));del.next();
-        Statement v(db_,"INSERT INTO event_versions(event_id,effective,name,start,repeat,weekdays) VALUES(?,?,?,?,?,?)");
-        v.integer(1,e.id);v.text(2,date_string(effective));v.text(3,e.name);v.text(4,date_string(e.start));v.integer(5,int(e.repeat));v.integer(6,e.weekdays);v.next();
+        Statement v(db_,"INSERT INTO event_versions(event_id,effective,name,start,repeat,weekdays,description) VALUES(?,?,?,?,?,?,?)");
+        v.integer(1,e.id);v.text(2,date_string(effective));v.text(3,e.name);v.text(4,date_string(e.start));v.integer(5,int(e.repeat));v.integer(6,e.weekdays);v.text(7,e.description);v.next();
         if(e.repeat==Repeat::until_done){
             Statement marks(db_,"SELECT day FROM completion WHERE event_id=? AND day>=? ORDER BY day");
             marks.integer(1,e.id);marks.text(2,date_string(effective));
@@ -217,12 +233,14 @@ void copyDatabase(sqlite3* to,sqlite3* from){
     if(rc!=SQLITE_DONE||end!=SQLITE_OK)throw std::runtime_error("Backup transfer failed");
 }
 void validateBackup(sqlite3* db){
-    Statement version(db,"PRAGMA user_version");if(!version.next()||(version.number(0)!=3&&version.number(0)!=4))throw std::runtime_error("Not a native backup");
+    Statement version(db,"PRAGMA user_version");if(!version.next()||version.number(0)<3||version.number(0)>5)throw std::runtime_error("Not a native backup");
     Statement checkDb(db,"PRAGMA quick_check");if(!checkDb.next()||checkDb.string(0)!="ok")throw std::runtime_error("Corrupt backup");
     Statement tables(db,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('events','event_versions','completion','preferences','wallpaper')");
     if(!tables.next()||tables.number(0)!=5)throw std::runtime_error("Invalid backup schema");
-    Statement rows(db,"SELECT event_id,name,start,repeat,weekdays,effective FROM event_versions");
-    while(rows.next()){read(rows);parse_date(rows.string(5));}
+    Statement rows(db,version.number(0)==5?
+        "SELECT event_id,name,start,repeat,weekdays,description,effective FROM event_versions":
+        "SELECT event_id,name,start,repeat,weekdays,'',effective FROM event_versions");
+    while(rows.next()){read(rows);parse_date(rows.string(6));}
     Statement integrity(db,"PRAGMA foreign_key_check");if(integrity.next())throw std::runtime_error("Broken backup references");
     Statement marks(db,"SELECT day FROM completion");while(marks.next())parse_date(marks.string(0));
     Statement images(db,"SELECT length(content) FROM wallpaper");while(images.next())if(images.number(0)<1||images.number(0)>32*1024*1024)throw std::runtime_error("Invalid backup wallpaper");
@@ -238,9 +256,11 @@ void Store::restore(const std::filesystem::path& source){
     // Keep the source on the same read snapshot between validation and copying.
     exec(in.db,"BEGIN");validateBackup(in.db);
     int schema;{Statement version(in.db,"PRAGMA user_version");version.next();schema=int(version.number(0));}
-    if(schema==3){
+    if(schema<5){
         ExternalDb converted(":memory:",SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE);
-        copyDatabase(converted.db,in.db);migrateCarry(converted.db);validateBackup(converted.db);copyDatabase(db_,converted.db);
+        copyDatabase(converted.db,in.db);
+        if(schema==3)migrateCarry(converted.db);
+        migrateDescription(converted.db);validateBackup(converted.db);copyDatabase(db_,converted.db);
     }else copyDatabase(db_,in.db);
     exec(in.db,"COMMIT");
 }

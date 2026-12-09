@@ -33,7 +33,8 @@ bool occurs(const Event& e,Date date){
     return false;
 }
 void validate(const Event& e){
-    if(e.name.empty()||e.name.size()>4096||e.name.find_first_not_of(" \t\r\n")==std::string::npos||e.name.find('\0')!=std::string::npos)throw std::invalid_argument("Invalid name");
+    if(e.name.empty()||e.name.find_first_not_of(" \t\r\n")==std::string::npos||e.name.find('\0')!=std::string::npos)throw std::invalid_argument("Invalid name");
+    if(e.description.find('\0')!=std::string::npos)throw std::invalid_argument("Invalid description");
     if(!year_month_day{e.start}.ok()||int(year_month_day{e.start}.year())<1||int(year_month_day{e.start}.year())>9999)throw std::invalid_argument("Invalid date");
     if(static_cast<int>(e.repeat)<0||static_cast<int>(e.repeat)>5)throw std::invalid_argument("Invalid recurrence");
     if(e.repeat==Repeat::weekly?(e.weekdays==0||e.weekdays>127):e.weekdays!=0)throw std::invalid_argument("Invalid weekdays");
