@@ -34,3 +34,6 @@ CMakeUserPresets.json
 *.pem
 *.key
 .ssh/
+
+# LLVM-MinGW local builds
+/build-llvm*/

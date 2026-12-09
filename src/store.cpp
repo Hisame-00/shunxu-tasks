@@ -1,3 +1,4 @@
+#include "winsqlite_compat.hpp"
 #include "store.hpp"
 #ifdef _WIN32
 // Windows SDK places WinSQLite headers in the winsqlite subdirectory.

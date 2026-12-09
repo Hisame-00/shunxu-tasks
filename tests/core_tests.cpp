@@ -1,3 +1,4 @@
+#include "winsqlite_compat.hpp"
 #include "store.hpp"
 #ifdef _WIN32
 #if __has_include(<winsqlite/winsqlite3.h>)

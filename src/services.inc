@@ -13,10 +13,17 @@ std::wstring licenseResource(int id){
     }
     return text;
 }
-std::wstring licenseText(){return licenseResource(104)+L"\r\n\r\n"+licenseResource(103);}
+std::wstring licenseText(){
+    auto text=licenseResource(104)+L"\r\n\r\n"+licenseResource(103);
+#ifdef __MINGW32__
+    text+=L"\r\n\r\n"+licenseResource(107);
+#endif
+    return text;
+}
 INT_PTR CALLBACK licenseDialogProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         SetWindowTextW(w,tr(L"Shunxu-Tasks - License",L"Shunxu-Tasks - Лицензия"));
+        SendDlgItemMessageW(w,1001,EM_SETLIMITTEXT,0x7ffffffe,0);
         SetDlgItemTextW(w,1001,reinterpret_cast<const wchar_t*>(lp));
         SendDlgItemMessageW(w,1001,EM_SETSEL,0,0);
         SetFocus(GetDlgItem(w,IDOK));return FALSE;
