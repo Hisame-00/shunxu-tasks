@@ -2,9 +2,9 @@
 float left(const View& v){return v.popup?22.f:80.f;}
 auto fg(){return color(0xeeeeee,0x252525);}
 auto muted(){return color(0xa7a7a7,0x666666);}
-D2D1_COLOR_F glass(){return light?D2D1::ColorF(250.f/255,250.f/255,250.f/255,.62f):D2D1::ColorF(22.f/255,22.f/255,22.f/255,.58f);}
+D2D1_COLOR_F glass(){return light?D2D1::ColorF(250.f/255,250.f/255,250.f/255,.40f):D2D1::ColorF(22.f/255,22.f/255,22.f/255,.38f);}
 D2D1_COLOR_F glassEdge(){return light?D2D1::ColorF(60.f/255,60.f/255,60.f/255,.22f):D2D1::ColorF(235.f/255,235.f/255,235.f/255,.22f);}
-D2D1_COLOR_F glassSelection(){return light?D2D1::ColorF(220.f/255,220.f/255,220.f/255,.72f):D2D1::ColorF(55.f/255,55.f/255,55.f/255,.68f);}
+D2D1_COLOR_F glassSelection(){return light?D2D1::ColorF(220.f/255,220.f/255,220.f/255,.58f):D2D1::ColorF(55.f/255,55.f/255,55.f/255,.54f);}
 D2D1_COLOR_F secondary(const View& v){if(v.wallpaperBitmap){auto ink=fg();ink.a=.92f;return ink;}return muted();}
 auto surface(){return color(0x292929,0xeeeeee);}
 auto selectedColor(){return color(0x383838,0xdddddd);}
@@ -18,7 +18,7 @@ void button(View& v,Paint& p,D2D1_RECT_F r,const std::wstring& label,std::functi
     if(label==L"+"){
         float x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
         p.line(x-4.5f,y,x+4.5f,y,fg(),1.4f);p.line(x,y-4.5f,x,y+4.5f,fg(),1.4f);
-    }else p.text(label,r,font,fg(),false,true);
+    }else {float available=std::max(1.f,r.right-r.left-12);float width=p.textWidth(label,font);if(width>available)font=std::max(10.f,font*available/width);p.text(label,r,font,fg(),false,true);}
     hit(v,r,std::move(action));
 }
 void chevron(Paint& p,float x,float y,bool open,D2D1_COLOR_F c){float d=open?-1.f:1.f;p.line(x-4,y-2*d,x,y+2*d,c,1.3f);p.line(x,y+2*d,x+4,y-2*d,c,1.3f);}
@@ -58,6 +58,7 @@ void search(View& v){
     InvalidateRect(v.window,nullptr,FALSE);
 }
 void navigate(View& v,Page page){
+    bool leaving=v.page==Page::settings;
     if(v.searchBox){DestroyWindow(v.searchBox);v.searchBox=nullptr;KillTimer(v.window,2);}if(v.searchFont){DeleteObject(v.searchFont);v.searchFont=nullptr;}
     stopScroll(v);v.page=page;v.offset=0;v.gridOffset=0;v.scrollLimit=0;v.gridLimit=0;
     if(page!=Page::calendar){std::vector<std::vector<Occurrence>>().swap(v.calendar);v.selected.reset();}
@@ -68,7 +69,8 @@ void navigate(View& v,Page page){
         if(v.searchBox){installEditShortcuts(v.searchBox);v.searchFont=CreateFontW(-int(16*scale(v)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         SendMessageW(v.searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v.searchFont),TRUE);SendMessageW(v.searchBox,EM_SETLIMITTEXT,256,0);SendMessageW(v.searchBox,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(tr(L"Find an event…",L"Найти событие…")));layoutSearch(v);SetFocus(v.searchBox);}
     }
-    if(page==Page::settings){v.draftAuto=autostart;v.draftWallpaper=wallpaperPresent;v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);v.draftLight=light;v.draftRu=ru;v.draftTray=closeToTray;v.draftWeek=firstWeekday;v.expanded=-1;}
+    if(page==Page::settings){v.draftDarkShade=darkShade;v.draftLightShade=lightShade;v.draftAuto=autostart;v.draftWallpaper=wallpaperPresent;v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);v.draftLight=light;v.draftRu=ru;v.draftTray=closeToTray;v.draftWeek=firstWeekday;v.expanded=-1;}
+    if(leaving){v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);invalidateWallpapers();}
     load(v);
 }
 void drawNavigation(View& v,Paint& p){
@@ -77,19 +79,32 @@ void drawNavigation(View& v,Paint& p){
         auto page=static_cast<Page>(i);float y=i==3?z.height-54:12+52.f*i;
         auto r=D2D1::RectF(8,y,50,y+42);bool active=v.page==page;
         if(active||inside(v.hoverX,v.hoverY,r))p.fill(r,selectedColor(),6);
-        float x=29,cy=y+21;auto c=active?fg():muted();
-        if(i==0){p.line(x-10,cy-1,x,cy-10,c,1.6f);p.line(x,cy-10,x+10,cy-1,c,1.6f);p.line(x-7,cy-3,x-7,cy+9,c,1.6f);p.line(x+7,cy-3,x+7,cy+9,c,1.6f);p.line(x-7,cy+9,x-2,cy+9,c);p.line(x+2,cy+9,x+7,cy+9,c);p.line(x-2,cy+9,x-2,cy+2,c);p.line(x+2,cy+9,x+2,cy+2,c);p.line(x-2,cy+2,x+2,cy+2,c);}
-        if(i==1){p.border(D2D1::RectF(x-9,cy-8,x+9,cy+9),c,1);p.line(x-9,cy-3,x+9,cy-3,c);p.line(x-5,cy-11,x-5,cy-5,c,1.6f);p.line(x+5,cy-11,x+5,cy-5,c,1.6f);}
-        if(i==2){p.brush->SetColor(c);p.rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x-2,cy-2),7,7),p.brush.Get(),1.6f);p.line(x+3,cy+3,x+10,cy+10,c,1.6f);}
+        float sc=scale(v),stroke=std::max(1.f,std::round(1.7f*sc))/sc;
+        auto snap=[&](float n){return (std::round(n*sc-stroke*sc/2)+stroke*sc/2)/sc;};
+        float x=snap(29),cy=snap(y+21);auto c=active?fg():muted();
+        auto line=[&](float x1,float y1,float x2,float y2){p.line(snap(x1),snap(y1),snap(x2),snap(y2),c,stroke);};
+        auto path=[&](const std::vector<D2D1_POINT_2F>& points,bool closed){
+            ComPtr<ID2D1PathGeometry> geometry;ComPtr<ID2D1GeometrySink> sink;
+            require(factory->CreatePathGeometry(geometry.GetAddressOf()));require(geometry->Open(sink.GetAddressOf()));
+            sink->BeginFigure(points.front(),D2D1_FIGURE_BEGIN_HOLLOW);
+            for(std::size_t j=1;j<points.size();++j)sink->AddLine(points[j]);
+            sink->EndFigure(closed?D2D1_FIGURE_END_CLOSED:D2D1_FIGURE_END_OPEN);require(sink->Close());
+            p.brush->SetColor(c);p.rt->DrawGeometry(geometry.Get(),p.brush.Get(),stroke);
+        };
+        if(i==0){path({{x-10,cy-1},{x,cy-10},{x+10,cy-1}},false);
+            path({{x-7,cy-3},{x-7,cy+9},{x-2.5f,cy+9},{x-2.5f,cy+2},{x+2.5f,cy+2},{x+2.5f,cy+9},{x+7,cy+9},{x+7,cy-3}},false);}
+        if(i==1){p.border(D2D1::RectF(snap(x-9),snap(cy-8),snap(x+9),snap(cy+9)),c,2,stroke);line(x-9,cy-3,x+9,cy-3);line(x-5,cy-11,x-5,cy-5);line(x+5,cy-11,x+5,cy-5);}
+        if(i==2){p.brush->SetColor(c);p.rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x-2,cy-2),7,7),p.brush.Get(),stroke);line(x+3,cy+3,x+10,cy+10);}
         if(i==3){
-            for(int j=0;j<8;++j){float a=j*3.14159265f/4;float b=a+.18f;float d=a-.18f;
-                p.line(x+8*std::cos(d),cy+8*std::sin(d),x+10*std::cos(d),cy+10*std::sin(d),c,1.5f);
-                p.line(x+10*std::cos(d),cy+10*std::sin(d),x+10*std::cos(b),cy+10*std::sin(b),c,1.5f);
-                p.line(x+10*std::cos(b),cy+10*std::sin(b),x+8*std::cos(b),cy+8*std::sin(b),c,1.5f);}
-            p.brush->SetColor(c);p.rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x,cy),8,8),p.brush.Get(),1.4f);
-            p.rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x,cy),3.5f,3.5f),p.brush.Get(),1.4f);
+            std::vector<D2D1_POINT_2F> points;points.reserve(48);
+            constexpr float pi=3.14159265358979323846f;
+            for(int j=0;j<8;++j){
+                constexpr float radius[]={8,8,10.5f,10.5f,8,8};
+                constexpr float angles[]={-22.5f,-12,-9,9,12,22.5f};
+                for(int k=0;k<6;++k){float a=(j*45+angles[k])*pi/180;points.push_back({x+radius[k]*std::cos(a),cy+radius[k]*std::sin(a)});}
+            }path(points,true);p.brush->SetColor(c);p.rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x,cy),3.7f,3.7f),p.brush.Get(),stroke);
         }
-        hit(v,r,[&v,page]{navigate(v,page);});
+        hit(v,r,[&v,page]{if(v.page!=page)navigate(v,page);});
     }
 }
 void scrollbar(View& v,Paint& p,float topY,float bottomY,float total,float offset,bool grid=false){
@@ -248,7 +263,7 @@ void drawCalendar(View& v,Paint& p){
             p.fill(D2D1::RectF(x,y,x+cw-7,y+bh-7),wallpaperPresent?glass():surface(),6);p.border(D2D1::RectF(x,y,x+cw-7,y+bh-7),wallpaperPresent?glassEdge():lineColor(),6);p.text(monthLabel(date,false),D2D1::RectF(x+8,y+3,x+cw-8,y+28),15,fg(),true);
             auto count=(shiftMonth(date,1)-date).count();int offset=int((date-weekStart(date)).count());float dw=(cw-18)/7;
             for(int j=0;j<count;++j){auto d=date+std::chrono::days{j};int n=offset+j;float xx=x+6+(n%7)*dw,yy=y+29+(n/7)*25.f;auto r=D2D1::RectF(xx,yy,xx+dw-2,yy+23);
-                if(v.selected==d){p.fill(r,selectedColor(),4);p.border(r,accent(),4);}
+                if(v.selected==d){p.fill(r,wallpaperPresent?glassSelection():selectedColor(),4);p.border(r,accent(),4);}
                 auto idx=std::size_t((d-v.first).count());bool active=idx<v.calendar.size()&&!v.calendar[idx].empty();
                 p.text(std::to_wstring(j+1),r,11,active?accent():muted(),active,true);
                 r.top=std::max(r.top,gridTop);r.bottom=std::min(r.bottom,gridBottom);
@@ -264,13 +279,13 @@ void drawCalendar(View& v,Paint& p){
         }
         float total=std::max(gridBottom-gridTop,36+maxRows);v.gridLimit=std::max(0.f,total-(gridBottom-gridTop));v.gridOffset=std::clamp(v.gridOffset,0.f,v.gridLimit);
         for(std::size_t i=0;i<v.calendar.size();++i){auto d=v.first+std::chrono::days{static_cast<long long>(i)};float x=l+i*cw,y=gridTop-v.gridOffset;
-            auto r=D2D1::RectF(x,y,x+cw-5,y+total-2);p.fill(r,v.selected==d?selectedColor():surface(),5);p.border(r,v.selected==d?accent():lineColor(),5);
+            auto r=D2D1::RectF(x,y,x+cw-5,y+total-2);p.fill(r,wallpaperPresent?(v.selected==d?glassSelection():glass()):(v.selected==d?selectedColor():surface()),5);p.border(r,v.selected==d?accent():wallpaperPresent?glassEdge():lineColor(),5);
             p.text(std::wstring(dayShort(int(std::chrono::weekday{d}.iso_encoding())-1))+L" "+std::to_wstring(unsigned(std::chrono::year_month_day{d}.day())),D2D1::RectF(x+6,y+3,x+cw-8,y+28),15,fg(),true);
             auto& cache=v.gridWrap[i];
             for(std::size_t j=visibleRow(cache,gridTop-y-34);j<v.calendar[i].size();++j){
                 float yy=y+34+cache.starts[j];if(yy>=gridBottom)break;auto& row=v.calendar[i][j];
                 auto rr=D2D1::RectF(x+5,yy,x+cw-10,y+34+cache.starts[j+1]-5);
-                auto entry=color(0x1f1f1f,0xf4f4f4);if(wallpaperPresent)entry=glass();p.fill(rr,entry,4);
+                auto entry=color(0x1f1f1f,0xf4f4f4);if(wallpaperPresent){entry=glass();entry.a=.28f;}p.fill(rr,entry,4);
                 auto layout=wrapLayout(row.event.name,format.Get(),cw-20);p.wrapped(layout.Get(),rr.left+5,yy+(29-wrapLine(14))/2,row.done?muted():fg());
             }
             r.top=std::max(r.top,gridTop);r.bottom=std::min(r.bottom,gridBottom);dayRects.push_back({d,r});hit(v,r,[&v,d]{chooseDate(v,d);});
@@ -332,8 +347,22 @@ void drawSettings(View& v,Paint& p){
     float statusLeft=std::max(l+205,removeX-165);
     p.text(tr(L"Workspace background",L"Фон рабочей области"),D2D1::RectF(l,y,statusLeft-8,y+32),16,fg(),false,false,true);
     p.text(v.draftWallpaper?tr(L"Image selected",L"Изображение установлено"):tr(L"No image",L"Без изображения"),D2D1::RectF(statusLeft,y,removeX-8,y+32),13,muted(),false,false,true);
-    button(v,p,D2D1::RectF(removeX,y,chooseX-8,y+32),tr(L"Remove",L"Убрать"),[&v]{v.draftWallpaper=false;v.wallpaperChanged=true;std::vector<unsigned char>().swap(v.newWallpaper);},true,false,14);
+    button(v,p,D2D1::RectF(removeX,y,chooseX-8,y+32),tr(L"Remove",L"Убрать"),[&v]{v.draftWallpaper=false;v.wallpaperChanged=true;std::vector<unsigned char>().swap(v.newWallpaper);invalidateWallpapers();},true,false,14);
     button(v,p,D2D1::RectF(chooseX,y,right,y+32),tr(L"Choose image",L"Выбрать изображение"),[&v]{chooseWallpaper(v);},true,false,14);y+=46;
+    // The theme currently displayed determines which saved/draft shade is edited.
+    auto& shade=light?v.draftLightShade:v.draftDarkShade;int savedShade=light?lightShade:darkShade;
+    p.text(tr(L"Background dimming",L"Приглушение фона"),D2D1::RectF(l,y,x-10,y+32),16,fg(),false,false,true);
+    auto revert=D2D1::RectF(right-88,y,right,y+32);
+    auto track=D2D1::RectF(x,y+5,right-140,y+27);v.shadeTrack=track;
+    auto trackInk=lineColor();p.fill(D2D1::RectF(track.left,y+14,track.right,y+18),trackInk,2);
+    float knob=track.left+(track.right-track.left)*shade/100.f;
+    p.fill(D2D1::RectF(track.left,y+14,knob,y+18),accent(),2);
+    p.brush->SetColor(v.draftWallpaper?fg():muted());p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knob,y+16),6,6),p.brush.Get());
+    p.text(std::to_wstring(shade)+L"%",D2D1::RectF(right-138,y,right-92,y+32),14,fg(),false,true);
+    if(shade!=savedShade)button(v,p,revert,tr(L"Revert",L"Вернуть"),[&v]{if(light)v.draftLightShade=lightShade;else v.draftDarkShade=darkShade;repaintWallpaper();},true,false,14);
+    else{p.border(revert,lineColor(),5);p.text(tr(L"Revert",L"Вернуть"),revert,14,muted(),false,true);}
+    v.shadeTrack.top=std::max(v.shadeTrack.top,65.f);v.shadeTrack.bottom=std::min(v.shadeTrack.bottom,z.height-55);
+    y+=43;
     auto r=D2D1::RectF(l,y,l+22,y+22);if(inside(v.hoverX,v.hoverY,r))p.fill(r,surface(),4);p.border(r,accent(),4);
     if(v.draftTray){p.line(l+5,y+5,l+17,y+17,fg(),1.5f);p.line(l+17,y+5,l+5,y+17,fg(),1.5f);}
     p.text(tr(L"Close to tray",L"При закрытии сворачивать в трей"),D2D1::RectF(l+31,y-4,right,y+28),16,fg());hit(v,D2D1::RectF(l,y,right,y+26),[&v]{v.draftTray=!v.draftTray;});y+=34;
@@ -345,11 +374,13 @@ void drawSettings(View& v,Paint& p){
     button(v,p,D2D1::RectF(l,y,l+250,y+32),tr(L"Open backup folder",L"Открыть папку копий"),[&v]{openBackups(v);},true);y+=40;
     button(v,p,D2D1::RectF(l,y,l+250,y+32),tr(L"Restore backup",L"Восстановить из копии"),[&v]{restoreBackup(v);},true);y+=37;
     p.text(tr(L"Manual backups contain local data and settings.",L"Только ручные копии. Копия содержит локальные данные и настройки."),D2D1::RectF(l,y,right,y+24),13,secondary(v));y+=35;
-    button(v,p,D2D1::RectF(x,y,x+118,y+32),tr(L"Cancel",L"Отмена"),[&v]{navigate(v,Page::settings);},true);
-    button(v,p,D2D1::RectF(x+126,y,right,y+32),tr(L"Apply",L"Применить"),[&v]{
+    float applyWidth=std::max(100.f,p.textWidth(tr(L"Apply",L"Применить"),15)+24),cancelWidth=std::max(94.f,p.textWidth(tr(L"Cancel",L"Отмена"),15)+24);
+    button(v,p,D2D1::RectF(right-applyWidth-cancelWidth-8,y,right-applyWidth-8,y+32),tr(L"Cancel",L"Отмена"),[&v]{navigate(v,Page::settings);},true);
+    button(v,p,D2D1::RectF(right-applyWidth,y,right,y+32),tr(L"Apply",L"Применить"),[&v]{
         if(v.draftAuto!=autostart)changeStartup(v.draftAuto);
         Store db(database);db.preference("autostart",v.draftAuto?"true":"false");autostart=v.draftAuto;
         if(v.wallpaperChanged){db.wallpaper(v.newWallpaper);wallpaperPresent=db.hasWallpaper();}
+        db.preference("wallpaperShadeDark",std::to_string(v.draftDarkShade));db.preference("wallpaperShadeLight",std::to_string(v.draftLightShade));darkShade=v.draftDarkShade;lightShade=v.draftLightShade;
         db.preference("theme",v.draftLight?"LIGHT":"DARK");db.preference("language",v.draftRu?"ru":"en");db.preference("closeToTray",v.draftTray?"true":"false");db.preference("firstWeekday",std::to_string(v.draftWeek));
         if(v.wallpaperChanged||light!=v.draftLight)invalidateWallpapers();light=v.draftLight;ru=v.draftRu;closeToTray=v.draftTray;firstWeekday=v.draftWeek;
         applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);

@@ -52,6 +52,7 @@ UINT taskbarCreated{};
 HICON trayGlyph{},brandLarge{},brandSmall{};
 int firstWeekday=0;
 bool autostart=false,wallpaperPresent=false;
+int darkShade=30,lightShade=25; // percent, independent theme values
 std::filesystem::path lastFolder;
 std::optional<Event> editing;
 Date editorDate{};
@@ -83,7 +84,9 @@ struct View {
     std::vector<ScrollTrack> scrollTracks;
     bool draggingScroll{},dragGrid{};float dragStartY{},dragStartOffset{},dragTravel{},dragLimit{};
     HFONT searchFont{};
-    float wallpaperShade=.42f;
+    bool draggingShade{},leftPressed{};POINT pressPoint{};D2D1_RECT_F pressedRect{};bool pressedAction{};
+    int draftDarkShade=30,draftLightShade=25;
+    D2D1_RECT_F shadeTrack{};
     UINT dpi=96;
     Page page=Page::today;Mode mode=Mode::month;Date anchor{},first{};
     std::optional<Date> selected;
@@ -96,6 +99,7 @@ struct View {
     HWND searchBox{};
     ComPtr<ID2D1Bitmap> wallpaperBitmap;
     bool wallpaperAttempted{};
+    bool previewWallpaper{};
     bool draftAuto{},draftWallpaper{},wallpaperChanged{};
     std::vector<unsigned char> newWallpaper;
     float gridOffset{},gridLimit{},detailTop{},scrollLimit{};
@@ -130,6 +134,17 @@ std::wstring dateLabel(Date date){
 void info(HWND owner,const std::wstring& message);
 bool confirm(HWND owner,const std::wstring& message);
 int themedMenu(HWND owner,POINT point,const std::vector<std::pair<int,std::wstring>>& entries,bool alignRight=false);
+struct ClickGuard { HWND owner{};ULONGLONG until{};POINT point{}; } clickGuard;
+void guardAfterPopup(HWND owner){
+    if(!owner)return;POINT point{};GetCursorPos(&point);
+    clickGuard={owner,GetTickCount64()+200,point};
+}
+bool guardedDown(HWND owner,POINT client){
+    if(clickGuard.owner!=owner||GetTickCount64()>clickGuard.until)return false;
+    ClientToScreen(owner,&client);
+    return std::abs(client.x-clickGuard.point.x)<=std::max(4,GetSystemMetrics(SM_CXDOUBLECLK))&&
+           std::abs(client.y-clickGuard.point.y)<=std::max(4,GetSystemMetrics(SM_CYDOUBLECLK));
+}
 void error(HWND owner){info(owner,tr(L"The operation could not be completed.",L"Не удалось выполнить операцию."));}
 void graphics(){
     if(!factory)require(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()));
@@ -166,20 +181,29 @@ void refresh(){
 D2D1_COLOR_F color(unsigned dark,unsigned bright){return D2D1::ColorF(light?bright:dark);}
 struct Paint {
     ID2D1RenderTarget* rt;
+    bool wallpaperInk{};
     ComPtr<ID2D1SolidColorBrush> brush;
     explicit Paint(ID2D1RenderTarget* target):rt(target){require(rt->CreateSolidColorBrush(color(0xeeeeee,0x252525),brush.GetAddressOf()));}
     void fill(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=0){
         brush->SetColor(c);
         if(radius)rt->FillRoundedRectangle(D2D1::RoundedRect(r,radius,radius),brush.Get());else rt->FillRectangle(r,brush.Get());
     }
-    void border(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=4){
-        brush->SetColor(c);if(radius>0)rt->DrawRoundedRectangle(D2D1::RoundedRect(r,radius,radius),brush.Get());else rt->DrawRectangle(r,brush.Get());
+    void border(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=4,float width=1){
+        brush->SetColor(c);if(radius>0)rt->DrawRoundedRectangle(D2D1::RoundedRect(r,radius,radius),brush.Get(),width);else rt->DrawRectangle(r,brush.Get(),width);
     }
     void line(float x,float y,float a,float b,D2D1_COLOR_F c,float width=1){
         brush->SetColor(c);rt->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(a,b),brush.Get(),width);
     }
     void wrapped(IDWriteTextLayout* layout,float x,float y,D2D1_COLOR_F c){
+        if(wallpaperInk){brush->SetColor(light?D2D1::ColorF(1,1,1,.65f):D2D1::ColorF(0,0,0,.7f));
+            for(auto d:{D2D1::Point2F(-.7f,0),D2D1::Point2F(.7f,0),D2D1::Point2F(0,-.7f),D2D1::Point2F(0,.7f)})rt->DrawTextLayout(D2D1::Point2F(x+d.x,y+d.y),layout,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
         brush->SetColor(c);rt->DrawTextLayout(D2D1::Point2F(x,y),layout,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    float textWidth(const std::wstring& s,float size){
+        ComPtr<IDWriteTextFormat> fmt;ComPtr<IDWriteTextLayout> layout;
+        require(writing->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,ru?L"ru-RU":L"en-US",fmt.GetAddressOf()));
+        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);require(writing->CreateTextLayout(s.data(),UINT32(s.size()),fmt.Get(),100000.f,1000.f,layout.GetAddressOf()));
+        DWRITE_TEXT_METRICS m{};require(layout->GetMetrics(&m));return m.widthIncludingTrailingWhitespace;
     }
     void text(const std::wstring& s,D2D1_RECT_F r,float size,D2D1_COLOR_F c,bool bold=false,bool center=false,bool trim=false){
 
@@ -198,6 +222,8 @@ struct Paint {
             if(textFormats.size()>=64)textFormats.clear();
             textFormats.push_back(std::move(cached));found=std::prev(textFormats.end());
         }
+        if(wallpaperInk){brush->SetColor(light?D2D1::ColorF(1,1,1,.65f):D2D1::ColorF(0,0,0,.7f));
+            for(auto d:{D2D1::Point2F(-.7f,0),D2D1::Point2F(.7f,0),D2D1::Point2F(0,-.7f),D2D1::Point2F(0,.7f)})rt->DrawText(s.data(),UINT32(s.size()),found->format.Get(),D2D1::RectF(r.left+d.x,r.top+d.y,r.right+d.x,r.bottom+d.y),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
         brush->SetColor(c);rt->DrawText(s.data(),UINT32(s.size()),found->format.Get(),r,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 };
@@ -246,6 +272,10 @@ void showMain();
 void navigate(View& v,Page page);
 #include "services.inc"
 #include "workspace.inc"
+void updateShade(View& v,float x){
+    auto r=v.shadeTrack;int value=int(std::round(std::clamp((x-r.left)/std::max(1.f,r.right-r.left),0.f,1.f)*100));
+    auto& shade=light?v.draftLightShade:v.draftDarkShade;if(shade==value)return;shade=value;repaintWallpaper();
+}
 void paint(View& v){
     if(!v.target){
         graphics();RECT r{};GetClientRect(v.window,&r);if(r.right<=0||r.bottom<=0)return;
@@ -266,7 +296,7 @@ void paint(View& v){
         if(i==2)p.line(cx-6,14,cx+6,14,c,1.3f);
     }
     rt->SetTransform(D2D1::Matrix3x2F::Translation(0,28));
-    drawWallpaper(v,p);if(!v.popup)drawNavigation(v,p);
+    drawWallpaper(v,p);if(!v.popup)drawNavigation(v,p);p.wallpaperInk=v.wallpaperBitmap.Get()!=nullptr&&visibleWallpaper();
     if(v.popup||v.page==Page::today)drawToday(v,p);
     else if(v.page==Page::calendar)drawCalendar(v,p);
     else if(v.page==Page::search)drawSearch(v,p);
@@ -326,6 +356,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         case WM_DPICHANGED:{v->dpi=HIWORD(wp);stopScroll(*v);if(v->searchBox){auto old=v->searchFont;v->searchFont=CreateFontW(-MulDiv(16,int(v->dpi),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");SendMessageW(v->searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v->searchFont),TRUE);if(old)DeleteObject(old);}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layoutSearch(*v);return 0;}
         case WM_GETMINMAXINFO:{auto m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={MulDiv(v->popup?310:760,int(v->dpi),96),MulDiv(v->popup?310:560,int(v->dpi),96)};return 0;}
         case WM_MOUSEMOVE:{v->hoverX=GET_X_LPARAM(lp)/scale(*v);v->hoverY=GET_Y_LPARAM(lp)/scale(*v)-28;v->chromeHover=-1;
+            if(v->draggingShade){updateShade(*v,v->hoverX);return 0;}
             if(v->draggingScroll){auto& offset=v->dragGrid?v->gridOffset:v->offset;offset=std::clamp(v->dragStartOffset+(v->hoverY-v->dragStartY)*v->dragLimit/std::max(1.f,v->dragTravel),0.f,v->dragLimit);}
             if(v->hoverY<0){int index=int((logical(*v).width-v->hoverX-.01f)/44);if(index>=0&&index<(v->popup?1:3))v->chromeHover=index;}TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,w,0};TrackMouseEvent(&t);InvalidateRect(w,nullptr,FALSE);return 0;}
         case WM_MOUSELEAVE:v->hoverX=v->hoverY=-1;v->chromeHover=-1;InvalidateRect(w,nullptr,FALSE);return 0;
@@ -340,8 +371,16 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
                 v->scrolling=true;SetTimer(w,3,15,nullptr);
             }return 0;
         }
+        case WM_LBUTTONDBLCLK:
         case WM_LBUTTONDOWN:{
-            float x=GET_X_LPARAM(lp)/scale(*v),y=GET_Y_LPARAM(lp)/scale(*v)-28;
+            v->leftPressed=false;v->pressedAction=false;
+            POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(guardedDown(w,pos))return 0;
+            float x=pos.x/scale(*v),y=pos.y/scale(*v)-28;
+            v->leftPressed=true;v->pressPoint=pos;
+            if(!v->popup&&v->page==Page::settings&&v->draftWallpaper&&inside(x,y,v->shadeTrack)){
+                stopScroll(*v);v->draggingShade=true;SetCapture(w);updateShade(*v,x);return 0;
+            }
+            for(auto it=v->actions.rbegin();it!=v->actions.rend();++it)if(inside(x,y,it->rect)){v->pressedRect=it->rect;v->pressedAction=true;break;}
             if(x>=logical(*v).width-15){
                 stopScroll(*v);
                 for(auto& bar:v->scrollTracks)if(y>=bar.top&&y<=bar.bottom){
@@ -353,13 +392,17 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
                 }
             }return 0;
         }
-        case WM_CAPTURECHANGED:v->draggingScroll=false;return 0;
+        case WM_CAPTURECHANGED:v->draggingScroll=v->draggingShade=false;v->leftPressed=false;return 0;
+        case WM_CANCELMODE:v->leftPressed=v->pressedAction=false;if(GetCapture()==w)ReleaseCapture();return 0;
         case WM_LBUTTONUP:{
+            if(v->draggingShade){v->draggingShade=false;v->leftPressed=false;ReleaseCapture();return 0;}
+            if(!v->leftPressed)return 0;v->leftPressed=false;
             if(v->draggingScroll){v->draggingScroll=false;ReleaseCapture();return 0;}
             float x=GET_X_LPARAM(lp)/scale(*v),y=GET_Y_LPARAM(lp)/scale(*v)-28;
-            if(y<0){int index=int((logical(*v).width-x-.01f)/44);if(index==0)SendMessageW(w,WM_CLOSE,0,0);else if(!v->popup&&index==1)ShowWindow(w,IsZoomed(w)?SW_RESTORE:SW_MAXIMIZE);else if(!v->popup&&index==2)ShowWindow(w,SW_MINIMIZE);return 0;}
+            if(y<0){if(v->pressPoint.y>=28*scale(*v))return 0;int index=int((logical(*v).width-x-.01f)/44);if(index==0)SendMessageW(w,WM_CLOSE,0,0);else if(!v->popup&&index==1)ShowWindow(w,IsZoomed(w)?SW_RESTORE:SW_MAXIMIZE);else if(!v->popup&&index==2)ShowWindow(w,SW_MINIMIZE);return 0;}
             stopScroll(*v);
-            for(auto it=v->actions.rbegin();it!=v->actions.rend();++it)if(inside(x,y,it->rect)){auto action=it->run;action();if(IsWindow(w))InvalidateRect(w,nullptr,FALSE);break;}
+            if(!v->pressedAction||!inside(x,y,v->pressedRect))return 0;
+            for(auto it=v->actions.rbegin();it!=v->actions.rend();++it)if(inside(x,y,it->rect)&&it->rect.left==v->pressedRect.left&&it->rect.top==v->pressedRect.top&&it->rect.right==v->pressedRect.right&&it->rect.bottom==v->pressedRect.bottom){auto action=it->run;int expanded=v->expanded;action();if(IsWindow(w)){if(v->expanded!=expanded)guardAfterPopup(w);InvalidateRect(w,nullptr,FALSE);}break;}
             return 0;
         }
         case WM_RBUTTONUP:{
@@ -382,7 +425,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         }break;
         case WM_CLOSE:if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
         case WM_DESTROY:if(!v->popup)clearTaskbarIdentity(w);break;
-        case WM_NCDESTROY:KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
+        case WM_NCDESTROY:if(v->page==Page::settings){v->page=Page::today;v->wallpaperChanged=false;invalidateWallpapers();}if(clickGuard.owner==w)clickGuard={};v->draggingShade=v->leftPressed=false;KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
         }
     }catch(...){if(message!=WM_PAINT)error(w);return 0;}
     return DefWindowProcW(w,message,wp,lp);
@@ -462,6 +505,8 @@ int uiSmoke(const std::filesystem::path& directory){
         SetWindowPos(mainView.window,nullptr,0,0,std::min(760,int(oldRect.right-oldRect.left)),oldRect.bottom-oldRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         redraw(mainView);checkUi(mainView.rowWrap.width<=oldWidth&&mainView.rowWrap.starts.back()>=oldTotal,"Narrower list did not reflow");
         SetWindowPos(mainView.window,nullptr,0,0,oldRect.right-oldRect.left,oldRect.bottom-oldRect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);redraw(mainView);
+        // An unmatched mouse release cannot trigger a control.
+        auto count=mainView.rows.size();SendMessageW(mainView.window,WM_LBUTTONUP,0,MAKELPARAM(int(925*scale(mainView)),int(60*scale(mainView))));checkUi(!editor&&mainView.rows.size()==count,"Unpaired release ignored");
         // Verify that a completion action retains the visible list position.
         mainView.offset=100;redraw(mainView);float before=mainView.offset;
         auto& actions=mainView.actions;auto mark=std::find_if(actions.begin(),actions.end(),[](auto& a){return a.rect.left>=79&&a.rect.left<=81&&a.rect.right-a.rect.left==22&&a.rect.top>=105&&a.rect.bottom>a.rect.top;});
@@ -531,6 +576,11 @@ int uiSmoke(const std::filesystem::path& directory){
             checkUi(mainPixels.width==width&&mainPixels.height==2&&trayPixels.width==width&&trayPixels.height==2,"Wallpaper replacement not synchronized");
         };
         setWallpaper(2);setWallpaper(3);
+        navigate(mainView,Page::settings);redraw(mainView);auto oldBitmap=mainView.wallpaperBitmap.Get();auto oldTray=trayView.wallpaperBitmap.Get();int savedShade=visibleShade();
+        if(light)mainView.draftLightShade=77;else mainView.draftDarkShade=77;
+        redraw(mainView);redraw(trayView);checkUi(visibleShade()==77&&mainView.wallpaperBitmap.Get()==oldBitmap&&trayView.wallpaperBitmap.Get()==oldTray,"Immediate shade preview preserves bitmaps");
+        navigate(mainView,Page::today);redraw(mainView);checkUi(visibleShade()==savedShade,"Cancel shade on navigation");
+        {Store db(database);db.preference("wallpaperShadeDark","44");db.preference("wallpaperShadeLight","61");}readSettings();checkUi(darkShade==44&&lightShade==61,"Saved theme shades");
         DestroyWindow(trayView.window);
         checkUi(!trayView.wallpaperBitmap.Get()&&!trayView.wallpaperAttempted,"Tray wallpaper retained after close");
         showView(trayView,true);redraw(trayView);checkUi(trayView.wallpaperBitmap.Get()!=nullptr,"Tray wallpaper missing after reopen");
@@ -541,6 +591,7 @@ int uiSmoke(const std::filesystem::path& directory){
         readSettings();redraw(mainView);redraw(trayView);
         checkUi(!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Removed wallpaper retained");
         setWallpaper(2);resetPreferences();readSettings();redraw(mainView);redraw(trayView);
+        checkUi(darkShade==30&&lightShade==25,"Reset wallpaper shades");
         checkUi(lastFolder.empty()&&!wallpaperPresent&&!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Reset retained wallpaper or folder");
         DestroyWindow(trayView.window);DestroyWindow(mainView.window);
         checkUi(!mainView.window&&!trayView.window&&!factory.Get()&&!writing.Get()&&textFormats.empty(),"Graphics resources retained");

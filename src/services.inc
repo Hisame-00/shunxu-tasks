@@ -33,14 +33,15 @@ INT_PTR CALLBACK licenseDialogProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
 }
 void showLicense(HWND owner){
     auto text=licenseText();
-    if(DialogBoxParamW(instance,MAKEINTRESOURCEW(105),owner,licenseDialogProc,reinterpret_cast<LPARAM>(text.c_str()))==-1)
-        throw std::runtime_error("License dialog initialization failed");
+    auto result=DialogBoxParamW(instance,MAKEINTRESOURCEW(105),owner,licenseDialogProc,reinterpret_cast<LPARAM>(text.c_str()));guardAfterPopup(owner);
+    if(result==-1)throw std::runtime_error("License dialog initialization failed");
 }
 std::optional<std::filesystem::path> fileDialog(HWND owner,bool save,const wchar_t* filter,const wchar_t* extension,const std::filesystem::path& initial={},const wchar_t* suggested=L""){
     std::array<wchar_t,32768> buffer{};wcsncpy_s(buffer.data(),buffer.size(),suggested,_TRUNCATE);
     auto dir=initial.wstring();OPENFILENAMEW of{sizeof(of)};of.hwndOwner=owner;of.lpstrFilter=filter;of.lpstrFile=buffer.data();of.nMaxFile=DWORD(buffer.size());
     of.lpstrDefExt=extension;of.lpstrInitialDir=dir.empty()?nullptr:dir.c_str();of.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
-    if(save?GetSaveFileNameW(&of):GetOpenFileNameW(&of))return std::filesystem::path(buffer.data());return {};
+    BOOL selected=save?GetSaveFileNameW(&of):GetOpenFileNameW(&of);guardAfterPopup(owner);
+    if(selected)return std::filesystem::path(buffer.data());return {};
 }
 ComPtr<IWICBitmapSource> decodeWallpaper(std::vector<unsigned char>& bytes,UINT maxWidth=1600,UINT maxHeight=1000){
     ComPtr<IWICImagingFactory> wic;require(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(wic.GetAddressOf())));
@@ -59,24 +60,31 @@ ComPtr<IWICBitmapSource> decodeWallpaper(std::vector<unsigned char>& bytes,UINT 
 // Each render target owns its bitmap. Drop both caches on any shared background or theme change.
 void invalidateWallpapers(){
     for(auto* v:{&mainView,&trayView}){
-        v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;
+        v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->previewWallpaper=false;
         if(v->window)InvalidateRect(v->window,nullptr,FALSE);
     }
 }
+bool backgroundPreview(){return mainView.window&&mainView.page==Page::settings;}
+bool visibleWallpaper(){return backgroundPreview()?mainView.draftWallpaper:wallpaperPresent;}
+int visibleShade(){
+    if(backgroundPreview())return light?mainView.draftLightShade:mainView.draftDarkShade;
+    return light?lightShade:darkShade;
+}
+void repaintWallpaper(){
+    for(auto* v:{&mainView,&trayView})if(v->window)InvalidateRect(v->window,nullptr,FALSE);
+}
 void drawWallpaper(View& v,Paint& p){
-    if(!wallpaperPresent)return;
+    const bool preview=backgroundPreview()&&mainView.wallpaperChanged;
+    if(v.previewWallpaper!=preview){v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;v.previewWallpaper=preview;}
+    if(!visibleWallpaper())return;
     if(!v.wallpaperAttempted){
         v.wallpaperAttempted=true;
-        try{Store db(database);auto bytes=db.wallpaper();if(!bytes.empty()){auto image=decodeWallpaper(bytes,v.popup?800u:1600u,v.popup?800u:1000u);
-            UINT iw=0,ih=0;require(image->GetSize(&iw,&ih));double low=1,high=0;
-            for(UINT y=0;y<ih;y+=std::max(1u,ih/32))for(UINT x=0;x<iw;x+=std::max(1u,iw/32)){
-                WICRect r{INT(x),INT(y),1,1};BYTE b[4]{};if(SUCCEEDED(image->CopyPixels(&r,4,4,b))){
-                    double lum=(.2126*b[2]+.7152*b[1]+.0722*b[0])/255;low=std::min(low,lum);high=std::max(high,lum);
-                }
-            }
-            double floor=light?(.46-low)/std::max(.01,1-low):1-.36/std::max(.36,high);
-            v.wallpaperShade=float(std::clamp(floor,light?.20:.42,light?.50:.80));
-            require(v.target->CreateBitmapFromWicBitmap(image.Get(),nullptr,v.wallpaperBitmap.GetAddressOf()));}}catch(...){}
+        try{
+            std::vector<unsigned char> bytes;
+            if(preview)bytes=mainView.newWallpaper;else {Store db(database);bytes=db.wallpaper();}
+            if(!bytes.empty()){auto image=decodeWallpaper(bytes,v.popup?800u:1600u,v.popup?800u:1000u);
+                require(v.target->CreateBitmapFromWicBitmap(image.Get(),nullptr,v.wallpaperBitmap.GetAddressOf()));}
+        }catch(...){}
     }
     if(!v.wallpaperBitmap)return;
     auto size=logical(v),image=v.wallpaperBitmap->GetSize();float x=v.popup?0.f:58.f,w=size.width-x,h=size.height;
@@ -85,7 +93,8 @@ void drawWallpaper(View& v,Paint& p){
     auto source=D2D1::RectF((image.width-cw)/2,(image.height-ch)/2,(image.width+cw)/2,(image.height+ch)/2);
     auto dest=D2D1::RectF(x,0,size.width,size.height);
     p.rt->DrawBitmap(v.wallpaperBitmap.Get(),dest,1,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,source);
-    p.fill(dest,light?D2D1::ColorF(1,1,1,v.wallpaperShade):D2D1::ColorF(0,0,0,v.wallpaperShade));
+    float shade=visibleShade()/100.f;
+    p.fill(dest,light?D2D1::ColorF(1,1,1,shade):D2D1::ColorF(0,0,0,shade));
 }
 void changeStartup(bool on){
     HKEY key{};if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)throw std::runtime_error("Startup registry unavailable");
@@ -114,7 +123,7 @@ void chooseWallpaper(View& v){
     if(!file)return;auto n=std::filesystem::file_size(*file);if(!n||n>32*1024*1024)throw std::runtime_error("Image exceeds limit");
     std::ifstream in(*file,std::ios::binary);if(!in)throw std::runtime_error("Cannot read image");
     std::vector<unsigned char> bytes(static_cast<std::size_t>(n));if(!in.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(n)))throw std::runtime_error("Cannot read image");
-    decodeWallpaper(bytes);v.newWallpaper=std::move(bytes);v.draftWallpaper=true;v.wallpaperChanged=true;lastFolder=file->parent_path();
+    decodeWallpaper(bytes);v.newWallpaper=std::move(bytes);v.draftWallpaper=true;v.wallpaperChanged=true;lastFolder=file->parent_path();invalidateWallpapers();
     {Store db(database);db.preference("wallpaperFolder",utf8(lastFolder.wstring()));}
 }
 void saveBackup(View& v){
@@ -130,13 +139,15 @@ void openBackups(View& v){
 void readSettings(){
     Store db(database);ru=db.preference("language")=="ru";light=db.preference("theme")=="LIGHT";closeToTray=db.preference("closeToTray")!="false";
     autostart=db.preference("autostart")=="true";wallpaperPresent=db.hasWallpaper();firstWeekday=0;
+    auto shade=[&](const char* key,int fallback){try{auto value=db.preference(key);return value?std::clamp(std::stoi(*value),0,100):fallback;}catch(...){return fallback;}};
+    darkShade=shade("wallpaperShadeDark",30);lightShade=shade("wallpaperShadeLight",25);
     lastFolder=wide(db.preference("wallpaperFolder").value_or(""));
     invalidateWallpapers();
     if(auto week=db.preference("firstWeekday");week&&week->size()==1&&(*week)[0]>='0'&&(*week)[0]<='6')firstWeekday=(*week)[0]-'0';
 }
 void resetPreferences(){
     Store db(database);db.preference("theme","DARK");db.preference("language","en");db.preference("closeToTray","true");
-    db.preference("firstWeekday","0");db.preference("autostart","false");db.preference("wallpaperFolder","");db.wallpaper({});
+    db.preference("firstWeekday","0");db.preference("autostart","false");db.preference("wallpaperFolder","");db.preference("wallpaperShadeDark","30");db.preference("wallpaperShadeLight","25");db.wallpaper({});
 }
 void applyWindowBrand(HWND w);
 void restoreBackup(View& v){

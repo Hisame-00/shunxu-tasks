@@ -8,7 +8,7 @@ No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.0.0**
+**Version 1.1.0-dev (development branch; not a public release)**
 
 ## Features
 

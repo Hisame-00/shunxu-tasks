@@ -2,7 +2,7 @@
 struct PopupState {
     HWND window{};
     bool menu{},finished{};
-    int answer{},hover{-1};
+    int answer{},hover{-1},pressed{-3};
     UINT dpi=96;
     std::wstring message;
     std::vector<std::pair<int,std::wstring>> entries;
@@ -60,10 +60,18 @@ LRESULT CALLBACK popupProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,w,0};TrackMouseEvent(&t);return 0;
         }
         case WM_MOUSELEAVE:s->hover=-1;InvalidateRect(w,nullptr,FALSE);return 0;
+        case WM_LBUTTONDBLCLK:
+        case WM_LBUTTONDOWN:{
+            s->pressed=-3;float x=GET_X_LPARAM(lp)*96.f/s->dpi,y=GET_Y_LPARAM(lp)*96.f/s->dpi;
+            if(!s->menu&&x>=s->width-44&&y<28)s->pressed=-2;
+            for(std::size_t i=0;i<s->entries.size();++i)if(inside(x,y,popupButton(*s,i)))s->pressed=int(i);
+            return 0;
+        }
         case WM_LBUTTONUP:{
             float x=GET_X_LPARAM(lp)*96.f/s->dpi,y=GET_Y_LPARAM(lp)*96.f/s->dpi;
-            if(!s->menu&&x>=s->width-44&&y<28){DestroyWindow(w);return 0;}
-            for(std::size_t i=0;i<s->entries.size();++i)if(inside(x,y,popupButton(*s,i))){s->answer=s->entries[i].first;DestroyWindow(w);return 0;}
+            int pressed=s->pressed;s->pressed=-3;
+            if(pressed==-2&&!s->menu&&x>=s->width-44&&y<28){DestroyWindow(w);return 0;}
+            for(std::size_t i=0;i<s->entries.size();++i)if(pressed==int(i)&&inside(x,y,popupButton(*s,i))){s->answer=s->entries[i].first;DestroyWindow(w);return 0;}
             return 0;
         }
         case WM_KEYDOWN:
@@ -99,6 +107,7 @@ int runPopup(HWND owner,PopupState& state,POINT point,bool right){
     if(!window)return 0;
     if(disable)EnableWindow(owner,FALSE);
     DWORD corner=2;DwmSetWindowAttribute(window,33,&corner,sizeof(corner));
+    // Native compositor transition when Windows animations are enabled; no blocking animation loop.
     ShowWindow(window,SW_SHOW);SetForegroundWindow(window);SetFocus(window);
     MSG msg{};while(!state.finished){
         int result=GetMessageW(&msg,nullptr,0,0);
@@ -106,7 +115,7 @@ int runPopup(HWND owner,PopupState& state,POINT point,bool right){
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     if(disable&&IsWindow(owner)){EnableWindow(owner,TRUE);SetForegroundWindow(owner);}
-    state.target.Reset();releaseGraphics();return state.answer;
+    guardAfterPopup(owner);state.target.Reset();releaseGraphics();return state.answer;
 }
 int themedMenu(HWND owner,POINT point,const std::vector<std::pair<int,std::wstring>>& entries,bool alignRight){
     if(entries.empty())return 0;

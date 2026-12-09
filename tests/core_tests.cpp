@@ -53,7 +53,7 @@ PRAGMA foreign_keys=ON;
 }
 int main(){
     try{
-        auto parsed=markdown::parse(L"# Heading\n**Bold** and *italic* and ~~strike~~ and \x60code\x60\n| **Name** | Note |\n|---|---|\n| Alex | a\\|b |\n- Item");
+        auto parsed=markdown::parse(L"# Heading\n**Bold** and *italic* and ~~strike~~ and \u0060code\u0060\n| **Name** | Note |\n|---|---|\n| Alex | a\\|b |\n- Item");
         require(parsed.size()==4&&parsed[0].kind==markdown::Kind::heading&&parsed[2].kind==markdown::Kind::table,"Markdown block parsing");
         auto inlineResult=markdown::inlineText(parsed[1].text);
         require(inlineResult.text==L"Bold and italic and strike and code"&&inlineResult.spans.size()==4,"Markdown inline styles");
