@@ -10,6 +10,27 @@ English and Russian languages. Light and dark themes.
 
 **Version 1.1.0**
 
+## Screenshots
+
+| Today — Light | Calendar — Dark |
+| --- | --- |
+| ![Today, light theme, Russian](assets/screenshots/today-light-ru.webp) | ![Calendar, dark theme, English](assets/screenshots/calendar-dark-en.webp) |
+| **Search — Dark** | **Settings — Light** |
+| ![Search, dark theme, English](assets/screenshots/search-dark-en.webp) | ![Settings, light theme, Russian](assets/screenshots/settings-light-ru.webp) |
+
+## Wallpaper credits
+
+The custom wallpapers shown in the application screenshots are photographs from [Unsplash](https://unsplash.com/), used under the [Unsplash License](https://unsplash.com/license).
+
+| Screenshot | Photographer and original photograph |
+| --- | --- |
+| Today (light) | [Pacha Shot S](https://unsplash.com/photos/high-angle-photography-of-high-rise-building-d3AFql-AGvc) |
+| Settings (light) | [Sergey Pesterev](https://unsplash.com/photos/brown-rock-formation-y-b_FOmJXdg) |
+| Search (dark) | [Sergei Shershen](https://unsplash.com/photos/a-large-body-of-water-surrounded-by-trees-vOVuElw5kEI) |
+| Calendar (dark) | [Alexandr Bormotin](https://unsplash.com/photos/black-railway-FuHKcKoPl0c) |
+
+These photographs are used for demonstration only. They are not bundled with the executable and are not covered by the project's Apache 2.0 license.
+
 ## Features
 
 - Today, Calendar (day/week/month/year), Search and Settings.
@@ -91,19 +112,6 @@ See [verification](docs/verification.md) and [distribution notes](docs/distribut
 Перед обновлением создайте резервную копию, полностью выйдите через трей, замените EXE и сохраните папку данных. Структура базы обновляется автоматически. Версия 1.0.0 не сможет открыть обновлённую базу; для возврата к ней потребуется резервная копия, сделанная до обновления.
 
 Программа не использует облачные сервисы, не требует регистрации, установки или подключения к интернету.
-
-## Wallpaper credits
-
-The custom wallpapers shown in the application screenshots are photographs from [Unsplash](https://unsplash.com/), used under the [Unsplash License](https://unsplash.com/license).
-
-| Screenshot | Photographer and original photograph |
-| --- | --- |
-| Today (light) | [Pacha Shot S](https://unsplash.com/photos/high-angle-photography-of-high-rise-building-d3AFql-AGvc) |
-| Settings (light) | [Sergey Pesterev](https://unsplash.com/photos/brown-rock-formation-y-b_FOmJXdg) |
-| Search (dark) | [Sergei Shershen](https://unsplash.com/photos/a-large-body-of-water-surrounded-by-trees-vOVuElw5kEI) |
-| Calendar (dark) | [Alexandr Bormotin](https://unsplash.com/photos/black-railway-FuHKcKoPl0c) |
-
-These photographs are used for demonstration only. They are not bundled with the executable and are not covered by the project's Apache 2.0 license.
 
 ## License
 
