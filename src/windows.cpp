@@ -459,7 +459,8 @@ void showView(View& v,bool popup){
     if(!popup){Store db(database);auto m=db.preference("calendar.mode");if(m&&m->size()==1&&(*m)[0]>='0'&&(*m)[0]<='3')v.mode=static_cast<Mode>((*m)[0]-'0');}
     load(v);
     RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
-    UINT dpi=GetDpiForSystem();int w=MulDiv(popup?355:940,int(dpi),96),h=MulDiv(popup?405:680,int(dpi),96);
+    // Default main-window dimensions at 96 DPI; saved geometry still takes precedence.
+    UINT dpi=GetDpiForSystem();int w=MulDiv(popup?355:1180,int(dpi),96),h=MulDiv(popup?405:960,int(dpi),96);
     w=std::min(w,int(work.right-work.left));h=std::min(h,int(work.bottom-work.top));
     int x=popup?work.right-w-10:work.left+(work.right-work.left-w)/2;
     int y=popup?work.bottom-h-10:work.top+(work.bottom-work.top-h)/2;
