@@ -164,13 +164,14 @@ void Store::edit(const Event& e,Date effective){
         exec(db_,"COMMIT");
     }catch(...){sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
 }
-std::vector<std::vector<Occurrence>> Store::range(Date first,Date last)const{
+std::vector<std::vector<Occurrence>> Store::range(Date first,Date last,bool descriptions)const{
     if(last<first||(last-first).count()>3660)throw std::invalid_argument("Invalid range");
     std::vector<std::vector<Occurrence>> out(static_cast<std::size_t>((last-first).count()+1));
     std::map<Date,std::unordered_set<std::int64_t>> marks;
     Statement m(db_,"SELECT event_id,day FROM completion WHERE day>=? AND day<=?");m.text(1,date_string(first));m.text(2,date_string(last));
     while(m.next())marks[parse_date(m.string(1))].insert(m.number(0));
     for(auto& w:schedule(last)){
+        if(!descriptions)std::string().swap(w.event.description);
         auto begin=std::max(first,w.first);
         for(auto d=begin;d<=w.last;d+=std::chrono::days{1})if(occurs(w.event,d)){
             auto mark=marks.find(d);bool done=mark!=marks.end()&&mark->second.contains(w.event.id);
@@ -179,7 +180,7 @@ std::vector<std::vector<Occurrence>> Store::range(Date first,Date last)const{
     }
     return out;
 }
-std::vector<Occurrence> Store::day(Date date)const{return range(date,date).front();}
+std::vector<Occurrence> Store::day(Date date,bool descriptions)const{return range(date,date,descriptions).front();}
 void Store::mark(std::int64_t id,Date date,bool done){
     auto event=current(id,date);if(!event||!occurs(*event,date))throw std::invalid_argument("No occurrence");
     if(event->repeat==Repeat::until_done){

@@ -1,5 +1,6 @@
 #include "winsqlite_compat.hpp"
 #include "store.hpp"
+#include "markdown.hpp"
 #ifdef _WIN32
 #if __has_include(<winsqlite/winsqlite3.h>)
 #include <winsqlite/winsqlite3.h>
@@ -52,6 +53,12 @@ PRAGMA foreign_keys=ON;
 }
 int main(){
     try{
+        auto parsed=markdown::parse(L"# Heading\n**Bold** and *italic* and ~~strike~~ and \x60code\x60\n| **Name** | Note |\n|---|---|\n| Alex | a\\|b |\n- Item");
+        require(parsed.size()==4&&parsed[0].kind==markdown::Kind::heading&&parsed[2].kind==markdown::Kind::table,"Markdown block parsing");
+        auto inlineResult=markdown::inlineText(parsed[1].text);
+        require(inlineResult.text==L"Bold and italic and strike and code"&&inlineResult.spans.size()==4,"Markdown inline styles");
+        require(markdown::inlineText(parsed[2].cells[1][1]).text==L"a|b","Escaped table pipe");
+        require(markdown::inlineText(L"unfinished **text").text==L"unfinished **text","Unclosed marker stays text");
         auto d=make_date(2026,12,6);
         require(parse_date(date_string(d))==d,"date round trip");
         bool bad=false;try{parse_date("2026-02-29");}catch(const std::invalid_argument&){bad=true;}require(bad,"invalid date");
@@ -152,6 +159,7 @@ int main(){
             require(db.current(7,d+days{1})->name==longTitle&&db.current(7,d+days{1})->description==markdown,"long text and Markdown round trip");
             require(db.versions().back().event.description==markdown&&db.events().front().description==markdown,"version and latest descriptions");
             require(db.day(d+days{1}).front().event.description==markdown,"occurrence description");
+            require(db.day(d+days{1},false).front().event.description.empty(),"compact overview does not copy description");
             auto extra=db.add({0,"New",d+days{2},Repeat::once,0,markdown});
             require(db.current(extra,d+days{2})->description==markdown,"new event description");
             db.mark(extra,d+days{2},true);

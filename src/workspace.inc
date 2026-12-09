@@ -45,7 +45,8 @@ void search(View& v){
     if(v.query.find_first_not_of(L" \t\r\n")!=std::wstring::npos){
         Store db(database);auto end=today()+std::chrono::days{365};
         for(auto& window:db.schedule(end)){
-            if(!contains(wide(window.event.name),v.query))continue;
+            if(!contains(wide(window.event.name),v.query)&&!contains(wide(window.event.description),v.query))continue;
+            std::string().swap(window.event.description);
             for(auto d=window.first;d<=window.last;d+=std::chrono::days{1}){
                 if(occurs(window.event,d))v.hits.push_back({window.event,d,false});
                 if(v.hits.size()>=10000)break;
@@ -60,6 +61,7 @@ void navigate(View& v,Page page){
     if(v.searchBox){DestroyWindow(v.searchBox);v.searchBox=nullptr;KillTimer(v.window,2);}if(v.searchFont){DeleteObject(v.searchFont);v.searchFont=nullptr;}
     stopScroll(v);v.page=page;v.offset=0;v.gridOffset=0;v.scrollLimit=0;v.gridLimit=0;
     if(page!=Page::calendar){std::vector<std::vector<Occurrence>>().swap(v.calendar);v.selected.reset();}
+    v.tableOffsets.clear();
     if(page!=Page::search){std::vector<Occurrence>().swap(v.hits);v.searchWrap={};v.query.clear();}
     if(page==Page::search){
         v.searchBox=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,0,0,1,1,v.window,nullptr,instance,nullptr);
@@ -114,15 +116,16 @@ ComPtr<IDWriteTextLayout> wrapLayout(const std::string& name,IDWriteTextFormat* 
     require(writing->CreateTextLayout(value.data(),UINT32(value.size()),format,std::max(1.f,width),100000.f,layout.GetAddressOf()));
     return layout;
 }
-void measureRows(WrapCache& cache,const std::vector<Occurrence>& rows,float width,float font,float minimum,bool bold,IDWriteTextFormat* format){
+ #include "markdown_view.inc"
+void measureRows(WrapCache& cache,const std::vector<Occurrence>& rows,float width,float font,float minimum,bool bold,IDWriteTextFormat* format,bool descriptions=false){
     width=std::max(1.f,width);
-    if(cache.starts.size()==rows.size()+1&&cache.width==width&&cache.font==font&&cache.minimum==minimum&&cache.bold==bold&&cache.russian==ru)return;
-    cache={width,font,minimum,bold,ru,{0}};cache.starts.reserve(rows.size()+1);
+    if(cache.starts.size()==rows.size()+1&&cache.width==width&&cache.font==font&&cache.minimum==minimum&&cache.bold==bold&&cache.russian==ru&&cache.descriptions==descriptions)return;
+    cache={width,font,minimum,bold,ru,descriptions,{0}};cache.starts.reserve(rows.size()+1);
     // Recurring search results often share the same name; measure each distinct name once.
-    std::unordered_map<std::string,float> heights;
+    std::map<std::pair<std::string_view,std::string_view>,float> heights;
     for(const auto& row:rows){
-        auto [it,inserted]=heights.try_emplace(row.event.name,minimum);
-        if(inserted){auto layout=wrapLayout(row.event.name,format,width);DWRITE_TEXT_METRICS m{};require(layout->GetMetrics(&m));it->second=minimum+std::max(0.f,std::ceil(m.height)-wrapLine(font));}
+        auto [it,inserted]=heights.try_emplace(std::make_pair(std::string_view(row.event.name),descriptions?std::string_view(row.event.description):std::string_view{}),minimum);
+        if(inserted){auto layout=wrapLayout(row.event.name,format,width);DWRITE_TEXT_METRICS m{};require(layout->GetMetrics(&m));it->second=minimum+std::max(0.f,std::ceil(m.height)-wrapLine(font));if(descriptions&&!row.event.description.empty())it->second+=5+descriptionLayout(row.event.description,width);}
         cache.starts.push_back(cache.starts.back()+it->second);
     }
 }
@@ -133,7 +136,7 @@ std::size_t visibleRow(const WrapCache& cache,float offset){
 void drawRows(View& v,Paint& p,float y,float bottom,float height){
     auto w=logical(v).width,l=left(v);
     float visible=std::max(0.f,bottom-y),font=v.popup?15.f:16.f,textX=l+31,textRight=w-(v.popup?18:58);
-    auto format=wrapFormat(font);measureRows(v.rowWrap,v.rows,textRight-textX,font,height,false,format.Get());
+    auto format=wrapFormat(font);measureRows(v.rowWrap,v.rows,textRight-textX,font,height,false,format.Get(),!v.popup);
     auto& starts=v.rowWrap.starts;
     v.scrollLimit=std::max(0.f,starts.back()-visible);clamp(v);
     if(visible<=0)return;
@@ -148,7 +151,13 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
         if(click.bottom>click.top)hit(v,click,[&v,i]{auto row=v.rows.at(i);{Store db(database);db.mark(row.event.id,row.date,!row.done);}refresh();});
         auto nameColor=fg();if(row.done)nameColor.a=.62f;
         auto layout=wrapLayout(row.event.name,format.Get(),textRight-textX);
-        p.wrapped(layout.Get(),textX,yy+(height-wrapLine(font))/2,nameColor);
+        float titleTop=yy+(height-wrapLine(font))/2;
+        p.wrapped(layout.Get(),textX,titleTop,nameColor);
+        if(!v.popup&&!row.event.description.empty()){
+            auto ink=secondary(v);ink.a*=row.done?.65f:.9f;
+            auto begin=v.actions.size();descriptionLayout(row.event.description,textRight-textX,&p,&v,&row,textX,titleTop+layoutHeight(layout.Get())+5,ink);
+            for(std::size_t j=begin;j<v.actions.size();++j){v.actions[j].rect.top=std::max(v.actions[j].rect.top,y);v.actions[j].rect.bottom=std::min(v.actions[j].rect.bottom,bottom);}
+        }
         if(!v.popup){auto m=D2D1::RectF(w-52,yy+1,w-18,yy+height-1);if(inside(v.hoverX,v.hoverY,m))p.fill(m,surface(),5);p.text(L"⋯",m,17,muted(),false,true);
             m.top=std::max(m.top,y);m.bottom=std::min(m.bottom,bottom);if(m.bottom>m.top)hit(v,m,[&v,i,m]{rowMenu(v,i,int(m.right*scale(v)),int((m.bottom+28)*scale(v)));});}
     }
@@ -206,7 +215,7 @@ void drawCalendar(View& v,Paint& p){
     float detail=0;
     if(v.selected){
         auto format=wrapFormat(16);
-        measureRows(v.rowWrap,v.rows,z.width-58-(l+31),16,30,false,format.Get());
+        measureRows(v.rowWrap,v.rows,z.width-58-(l+31),16,30,false,format.Get(),true);
         detail=std::min(std::max(70.f,available-minGrid-8),42+std::max(30.f,v.rowWrap.starts.back()));
     }
     float gridBottom=z.height-14-detail-(v.selected?8:0);v.detailTop=gridBottom;

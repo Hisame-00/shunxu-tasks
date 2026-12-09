@@ -28,6 +28,11 @@
 #include <iterator>
 #include <cstdio>
 #include <cmath>
+#include <map>
+#include <tuple>
+#include <string_view>
+#include <limits>
+#include "markdown.hpp"
 #include <uxtheme.h>
 using Microsoft::WRL::ComPtr;
 using namespace shunxu;
@@ -62,7 +67,7 @@ enum class Mode { day,week,month,year };
 struct Hit { D2D1_RECT_F rect;std::function<void()> run; };
 // Cache only row offsets, not DirectWrite layouts. Rebuild on data/width changes.
 struct WrapCache {
-    float width{},font{},minimum{};bool bold{},russian{};
+    float width{},font{},minimum{};bool bold{},russian{},descriptions{};
     std::vector<float> starts;
 };
 struct View {
@@ -87,6 +92,7 @@ struct View {
     WrapCache rowWrap,searchWrap;
     std::vector<WrapCache> gridWrap;
     std::vector<Hit> actions;
+    std::map<std::tuple<std::int64_t,Date,std::size_t>,float> tableOffsets;
     HWND searchBox{};
     ComPtr<ID2D1Bitmap> wallpaperBitmap;
     bool wallpaperAttempted{};
@@ -139,15 +145,15 @@ Date weekStart(Date d){
 Date monthStart(Date d){auto x=std::chrono::year_month_day{d};return Date{x.year()/x.month()/1};}
 Date shiftMonth(Date d,int n){auto x=std::chrono::year_month_day{monthStart(d)}+std::chrono::months{n};return Date{x};}
 void load(View& v){
-    Store db(database);v.date=today();v.rowWrap={};v.gridWrap.clear();
-    if(v.popup||v.page==Page::today){v.rows=db.day(v.date);}
+    Store db(database);v.date=today();v.rowWrap={};v.gridWrap.clear();v.tableOffsets.clear();
+    if(v.popup||v.page==Page::today){v.rows=db.day(v.date,!v.popup);}
     else if(v.page!=Page::calendar){std::vector<Occurrence>().swap(v.rows);}
     if(!v.popup&&v.page==Page::calendar){
         auto first=v.anchor,last=v.anchor;
         if(v.mode==Mode::week){first=weekStart(first);last=first+std::chrono::days{6};}
         if(v.mode==Mode::month){first=weekStart(monthStart(v.anchor));last=weekStart(shiftMonth(v.anchor,1)-std::chrono::days{1})+std::chrono::days{6};}
         if(v.mode==Mode::year){auto y=std::chrono::year_month_day{v.anchor}.year();first=Date{y/1/1};last=Date{y/12/31};}
-        v.first=first;v.calendar=db.range(first,last);
+        v.first=first;v.calendar=db.range(first,last,false);
         v.rows=v.selected?db.day(*v.selected):std::vector<Occurrence>{};
     }
     if(v.window)InvalidateRect(v.window,nullptr,FALSE);
@@ -215,6 +221,10 @@ bool editShortcut(HWND w,WPARAM ch){
 }
 LRESULT CALLBACK editSubclass(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(msg==WM_CHAR&&editShortcut(w,wp))return 0;
+    // Native multiline EDIT accepts CR/LF, including Shift+Enter; no submit on typing.
+    if(msg==WM_CHAR&&wp==VK_RETURN&&(GetWindowLongPtrW(w,GWL_STYLE)&ES_MULTILINE)){
+        SendMessageW(w,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(L"\r\n"));return 0;
+    }
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(w,editSubclass,id);
     return DefSubclassProc(w,msg,wp,lp);
 }
@@ -372,7 +382,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         }break;
         case WM_CLOSE:if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
         case WM_DESTROY:if(!v->popup)clearTaskbarIdentity(w);break;
-        case WM_NCDESTROY:KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
+        case WM_NCDESTROY:KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
         }
     }catch(...){if(message!=WM_PAINT)error(w);return 0;}
     return DefWindowProcW(w,message,wp,lp);
@@ -440,7 +450,7 @@ int uiSmoke(const std::filesystem::path& directory){
     checkUi(portableTaskbarId(L"C:\\TEST\\Data")==portableTaskbarId(L"c:\\test\\data")&&portableTaskbarId(L"C:\\TEST\\Data")!=portableTaskbarId(L"C:\\Other\\Data"),"Portable taskbar identity");
     if(std::filesystem::exists(database))throw std::runtime_error("UI test requires an isolated fresh database");
     auto d=today();std::int64_t first{};
-    {Store db(database);for(int i=0;i<24;++i){auto name="Reading "+std::to_string(i);if(i==23)name+=" — "+std::string("Long event title with multiple words and одинаковым отступом строк. ")+std::string(220,'W');auto id=db.add({0,name,d,Repeat::daily,0});if(i==0){first=id;db.mark(id,d,true);}}}
+    {Store db(database);for(int i=0;i<24;++i){auto name="Reading "+std::to_string(i);if(i==23)name+=" — "+std::string("Long event title with multiple words and одинаковым отступом строк. ")+std::string(220,'W');auto id=db.add({0,name,d,Repeat::daily,0,i==0?"**Description needle**\n| A | B |\n|---|---|\n| 1 | 2 |":""});if(i==0){first=id;db.mark(id,d,true);}}}
     registerClass(viewClass,viewProc);registerClass(editorClass,editorProc);
     auto redraw=[](View& v){checkUi(v.window!=nullptr,"Missing view");InvalidateRect(v.window,nullptr,FALSE);UpdateWindow(v.window);checkUi(v.target.Get()!=nullptr,"Render target not created");checkUi(!v.actions.empty(),"No actionable controls");checkUi(renderFailures==0,"Drawing exception");};
     for(bool bright:{false,true}){
@@ -460,13 +470,16 @@ int uiSmoke(const std::filesystem::path& directory){
         navigate(mainView,Page::calendar);mainView.anchor=d;mainView.selected=d;
         for(auto mode:{Mode::day,Mode::week,Mode::month,Mode::year}){mainView.mode=mode;mainView.offset=mainView.gridOffset=0;load(mainView);redraw(mainView);checkUi(!mainView.calendar.empty()&&mainView.rows.size()==24,"Calendar records");checkUi(mainView.rowWrap.starts.back()>24*30,"Calendar detail title did not wrap");if(mode==Mode::day||mode==Mode::week)checkUi(std::any_of(mainView.gridWrap.begin(),mainView.gridWrap.end(),[](const auto& cache){return cache.starts.size()==25&&cache.starts.back()>24*34;}),"Calendar grid title did not wrap");}
         navigate(mainView,Page::search);checkUi(mainView.searchBox!=nullptr,"Search edit absent");verifyEditShortcuts(mainView.searchBox);SetWindowTextW(mainView.searchBox,L"Reading");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search returned no matches");checkUi(mainView.searchWrap.starts.back()>mainView.hits.size()*53.f,"Search title did not wrap");
+        SetWindowTextW(mainView.searchBox,L"Description needle");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search description");
         navigate(mainView,Page::settings);redraw(mainView);mainView.expanded=2;redraw(mainView);mainView.expanded=-1;
-        navigate(mainView,Page::today);createEvent(mainView,d);checkUi(editor!=nullptr,"Editor not created");verifyEditShortcuts(form.name);
+        navigate(mainView,Page::today);createEvent(mainView,d);checkUi(editor!=nullptr,"Editor not created");verifyEditShortcuts(form.name);checkUi(form.description!=nullptr,"Description editor missing");verifyEditShortcuts(form.description);
+        SendMessageW(form.description,WM_CHAR,VK_RETURN,0);checkUi(sourceText(form.description)=="\n","Multiline Enter");
         InvalidateRect(editor,nullptr,FALSE);UpdateWindow(editor);checkUi(form.target.Get()!=nullptr&&!form.actions.empty()&&renderFailures==0,"Editor drawing");
         form.panel=1;form.browse=monthStart(d);formResize(editor);UpdateWindow(editor);checkUi(form.actions.size()>=42&&renderFailures==0,"Date grid drawing");
         form.panel=0;form.repeat=Repeat::weekly;formResize(editor);UpdateWindow(editor);checkUi(renderFailures==0,"Weekly editor drawing");
         form.panel=2;formResize(editor);UpdateWindow(editor);checkUi(form.actions.size()>=9&&renderFailures==0,"Six recurrence choices");
-        auto carryOption=std::find_if(form.actions.begin(),form.actions.end(),[](auto& a){return inside(100,408,a.rect);});
+        form.scroll=std::max(0.f,formHeight()-form.viewport);formLayoutFields(editor);InvalidateRect(editor,nullptr,FALSE);UpdateWindow(editor);
+        auto carryOption=std::find_if(form.actions.begin(),form.actions.end(),[](auto& a){return inside(100,532-form.scroll,a.rect);});
         checkUi(carryOption!=form.actions.end(),"Carry-forward choice visible");auto selectCarry=carryOption->run;selectCarry();UpdateWindow(editor);
         checkUi(form.repeat==Repeat::until_done&&form.panel==0&&renderFailures==0,"Carry-forward editor selection");
         DestroyWindow(editor);

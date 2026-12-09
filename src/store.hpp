@@ -20,8 +20,8 @@ public:
     struct Window { Event event; Date first,last; };
     // Effective windows, including the completion-day cutoff of carry-forward events.
     std::vector<Window> schedule(Date last) const;
-    std::vector<std::vector<Occurrence>> range(Date first,Date last) const;
-    std::vector<Occurrence> day(Date date) const;
+    std::vector<std::vector<Occurrence>> range(Date first,Date last,bool descriptions=true) const;
+    std::vector<Occurrence> day(Date date,bool descriptions=true) const;
     void mark(std::int64_t id,Date date,bool done);
     void erase(std::int64_t id);
     bool hasWallpaper() const;

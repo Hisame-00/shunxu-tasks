@@ -1,6 +1,6 @@
 // Compact event form and themed date/recurrence choices.
 struct EditorState {
-    HWND owner{},name{};
+    HWND owner{},name{},description{};
     HFONT font{};
     ComPtr<ID2D1HwndRenderTarget> target;
     std::vector<Hit> actions;
@@ -9,34 +9,63 @@ struct EditorState {
     unsigned weekdays{};
     int panel{}; // 0 closed, 1 date picker, 2 recurrence choices
     UINT dpi=96;
-    float hoverX{-1},hoverY{-1};
+    float hoverX{-1},hoverY{-1},scroll{};
+    float viewport{};
     std::wstring error;
 };
 EditorState form;
 constexpr float editorWidth=382;
 float formHeight(){
-    float h=294+(form.repeat==Repeat::weekly?42.f:0.f)+(form.error.empty()?0.f:30.f);
+    float h=418+(form.repeat==Repeat::weekly?42.f:0.f)+(form.error.empty()?0.f:30.f);
     if(form.panel==1)h+=260;
     if(form.panel==2)h+=190;
     return h;
 }
 float formScale(){return float(form.dpi)/96;}
+std::wstring editText(HWND field){
+    int n=GetWindowTextLengthW(field);std::wstring value(std::size_t(n)+1,L'\0');
+    GetWindowTextW(field,value.data(),n+1);value.resize(std::size_t(n));return value;
+}
+std::wstring windowsLines(std::wstring text){
+    std::wstring out;out.reserve(text.size());
+    for(std::size_t i=0;i<text.size();++i){if(text[i]==L'\n'&&(i==0||text[i-1]!=L'\r'))out+=L'\r';out+=text[i];}
+    return out;
+}
+std::string sourceText(HWND field){
+    auto value=editText(field);std::wstring out;out.reserve(value.size());
+    for(std::size_t i=0;i<value.size();++i){if(value[i]==L'\r'){if(i+1<value.size()&&value[i+1]==L'\n')++i;out+=L'\n';}else out+=value[i];}
+    return utf8(out);
+}
+void formLayoutFields(HWND w){
+    RECT r{};GetClientRect(w,&r);float sc=formScale();form.viewport=float(r.bottom)/sc;
+    form.scroll=std::clamp(form.scroll,0.f,std::max(0.f,formHeight()-form.viewport));
+    auto layout=[&](HWND field,float top,float bottom){
+        if(!field)return;
+        int y=int((top-form.scroll)*sc),height=int((bottom-top)*sc),width=int((editorWidth-50)*sc);
+        SetWindowPos(field,nullptr,int(25*sc),y,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
+        int clipTop=std::max(0,int(29*sc)-y),clipBottom=std::min(height,r.bottom-y);
+        if(clipBottom<=clipTop){ShowWindow(field,SW_HIDE);return;}
+        HRGN region=CreateRectRgn(0,clipTop,width,clipBottom);
+        if(!SetWindowRgn(field,region,TRUE))DeleteObject(region);
+        ShowWindow(field,SW_SHOWNA);
+    };
+    layout(form.name,76,108);layout(form.description,145,207);
+}
 void formResize(HWND w){
     RECT r{};GetWindowRect(w,&r);
     MONITORINFO m{sizeof(m)};GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&m);
-    int h=int(formHeight()*formScale()),ww=int(editorWidth*formScale());
+    int h=std::min(int(formHeight()*formScale()),int(m.rcWork.bottom-m.rcWork.top)),ww=int(editorWidth*formScale());
     int y=std::min(int(r.top),std::max(int(m.rcWork.top),int(m.rcWork.bottom)-h));
     SetWindowPos(w,nullptr,r.left,y,ww,h,SWP_NOZORDER|SWP_NOACTIVATE);
-    InvalidateRect(w,nullptr,FALSE);
+    formLayoutFields(w);InvalidateRect(w,nullptr,FALSE);
 }
 void formSave(HWND w){
-    int n=GetWindowTextLengthW(form.name);
-    std::wstring title(std::size_t(n)+1,L'\0');GetWindowTextW(form.name,title.data(),n+1);title.resize(std::size_t(n));
+    auto title=wide(sourceText(form.name));
     auto first=title.find_first_not_of(L" \t\r\n"),last=title.find_last_not_of(L" \t\r\n");
     if(first==std::wstring::npos||(form.repeat==Repeat::weekly&&!form.weekdays)){
         form.error=tr(L"Enter a name and a valid recurrence.",L"Введите название и корректное повторение.");formResize(w);return;
     }
-    Event e{editing?editing->id:0,utf8(title.substr(first,last-first+1)),form.date,form.repeat,form.repeat==Repeat::weekly?form.weekdays:0};
+    Event e{editing?editing->id:0,utf8(title.substr(first,last-first+1)),form.date,form.repeat,form.repeat==Repeat::weekly?form.weekdays:0,sourceText(form.description)};
     {Store db(database);if(editing)db.edit(e,std::max(today(),editorDate));else db.add(e);}
     DestroyWindow(w);refresh();
 }
@@ -60,7 +89,7 @@ void drawEditor(HWND w){
     Paint p(rt);form.actions.clear();float right=editorWidth-16;
     auto hit=[&](D2D1_RECT_F r,std::function<void()> action){form.actions.push_back({r,std::move(action)});};
     auto control=[&](D2D1_RECT_F r,const std::wstring& label,std::function<void()> action,bool solid=false,bool selected=false,bool center=true){
-        bool hovered=inside(form.hoverX,form.hoverY,r);
+        bool hovered=inside(form.hoverX,form.hoverY+form.scroll,r);
         if(hovered||solid||selected)p.fill(r,selected?selectedColor():hovered?surface():color(0x1f1f1f,0xf4f4f4),5);
         if(solid&&!selected)p.border(r,lineColor(),5);
         auto text=r;if(!center)text.left+=9;
@@ -72,9 +101,14 @@ void drawEditor(HWND w){
     if(inside(form.hoverX,form.hoverY,close))p.fill(close,D2D1::ColorF(0xb73535));
     auto cross=inside(form.hoverX,form.hoverY,close)?D2D1::ColorF(0xffffff):fg();
     p.line(editorWidth-27,9,editorWidth-17,19,cross,1.3f);p.line(editorWidth-17,9,editorWidth-27,19,cross,1.3f);hit(close,[w]{DestroyWindow(w);});
+    rt->PushAxisAlignedClip(D2D1::RectF(0,28,editorWidth,form.viewport),D2D1_ANTIALIAS_MODE_ALIASED);
+    rt->SetTransform(D2D1::Matrix3x2F::Translation(0,-form.scroll));
     p.text(tr(L"Name",L"Название"),D2D1::RectF(16,43,right,65),14,muted());
-    p.border(D2D1::RectF(16,71,right,102),lineColor(),5);
-    float y=110;
+    p.border(D2D1::RectF(16,71,right,113),lineColor(),5);
+    p.text(tr(L"Description (optional)",L"Описание (необязательно)"),D2D1::RectF(16,117,right,139),14,muted());
+    p.border(D2D1::RectF(16,140,right,213),lineColor(),5);
+    p.text(L"Markdown · Shift+Enter",D2D1::RectF(16,214,right,233),11,muted());
+    float y=234;
     p.text(tr(L"Date",L"Дата"),D2D1::RectF(16,y,right,y+24),14,muted());y+=27;
     auto label=wide(date_string(form.date));
     if(ru)label=label.substr(8,2)+L"."+label.substr(5,2)+L"."+label.substr(0,4);
@@ -98,7 +132,7 @@ void drawEditor(HWND w){
         for(int i=0;i<42;++i){
             auto d=first+std::chrono::days{i};float x=20+(i%7)*cw,yy=y+62+(i/7)*30;
             auto r=D2D1::RectF(x,yy,x+cw-2,yy+28);bool current=std::chrono::year_month_day{d}.month()==std::chrono::year_month_day{form.browse}.month();
-            if(d==form.date||inside(form.hoverX,form.hoverY,r))p.fill(r,selectedColor(),4);
+            if(d==form.date||inside(form.hoverX,form.hoverY+form.scroll,r))p.fill(r,selectedColor(),4);
             p.text(std::to_wstring(unsigned(std::chrono::year_month_day{d}.day())),r,15,current?fg():muted(),false,true);
             hit(r,[w,d]{form.date=d;form.panel=0;if(form.repeat!=Repeat::weekly)form.weekdays=weekday_bit(d);formResize(w);});
         }
@@ -116,7 +150,7 @@ void drawEditor(HWND w){
     }
     if(form.repeat==Repeat::weekly){
         for(int i=0;i<7;++i){float x=16+i*50.f;auto mark=D2D1::RectF(x,y,x+21,y+21);
-            if(inside(form.hoverX,form.hoverY,mark))p.fill(mark,surface(),4);
+            if(inside(form.hoverX,form.hoverY+form.scroll,mark))p.fill(mark,surface(),4);
             p.border(mark,accent(),3);
             if(form.weekdays&(1u<<i)){p.line(x+5,y+5,x+16,y+16,fg(),1.5f);p.line(x+16,y+5,x+5,y+16,fg(),1.5f);}
             p.text(dayShort(i),D2D1::RectF(x+24,y,x+49,y+21),13,fg());
@@ -124,8 +158,10 @@ void drawEditor(HWND w){
         }y+=42;
     }
     if(!form.error.empty()){p.text(form.error,D2D1::RectF(16,y,right,y+25),13,fg());y+=30;}
-    control(D2D1::RectF(right-170,y,right-86,y+32),tr(L"Cancel",L"Отмена"),[w]{DestroyWindow(w);});
-    control(D2D1::RectF(right-80,y,right,y+32),editing?tr(L"Apply",L"Применить"):tr(L"Create",L"Создать"),[w]{formSave(w);},false,true);
+    control(D2D1::RectF(right-224,y,right-116,y+32),tr(L"Cancel",L"Отмена"),[w]{DestroyWindow(w);});
+    control(D2D1::RectF(right-110,y,right,y+32),editing?tr(L"Apply",L"Применить"):tr(L"Create",L"Создать"),[w]{formSave(w);},false,true);
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());rt->PopAxisAlignedClip();
+    for(auto& action:form.actions){if(action.rect.top>=28){action.rect.top=std::max(28.f,action.rect.top-form.scroll);action.rect.bottom=std::min(form.viewport,action.rect.bottom-form.scroll);}}
     auto hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET)form.target.Reset();else require(hr);
 }
 LRESULT CALLBACK editorProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
@@ -134,17 +170,22 @@ LRESULT CALLBACK editorProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         case WM_CREATE:{
             form.dpi=GetDpiForWindow(w);if(!form.dpi)form.dpi=96;auto sc=formScale();
             form.font=CreateFontW(-int(16*sc),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
-            form.name=CreateWindowExW(0,L"EDIT",editing?wide(editing->name).c_str():L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
-                int(25*sc),int(76*sc),int((editorWidth-50)*sc),int(22*sc),w,nullptr,instance,nullptr);
-            if(!form.name)return -1;
-            installEditShortcuts(form.name);
-            SendMessageW(form.name,WM_SETFONT,reinterpret_cast<WPARAM>(form.font),TRUE);SendMessageW(form.name,EM_SETLIMITTEXT,1000,0);
-            SetFocus(form.name);return 0;
+            form.name=CreateWindowExW(0,L"EDIT",editing?windowsLines(wide(editing->name)).c_str():L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN,
+                int(25*sc),int(76*sc),int((editorWidth-50)*sc),int(32*sc),w,nullptr,instance,nullptr);
+            form.description=CreateWindowExW(0,L"EDIT",editing?windowsLines(wide(editing->description)).c_str():L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL,
+                int(25*sc),int(145*sc),int((editorWidth-50)*sc),int(62*sc),w,nullptr,instance,nullptr);
+            if(!form.name||!form.description)return -1;
+            for(HWND field:{form.name,form.description}){
+                installEditShortcuts(field);SendMessageW(field,WM_SETFONT,reinterpret_cast<WPARAM>(form.font),TRUE);
+                SendMessageW(field,EM_SETLIMITTEXT,0x7ffffffe,0);auto n=GetWindowTextLengthW(field);SendMessageW(field,EM_SETSEL,n,n);
+            }
+            formLayoutFields(w);SetFocus(form.name);return 0;
         }
         case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(w,&ps);try{drawEditor(w);}catch(...){++renderFailures;form.target.Reset();}EndPaint(w,&ps);return 0;}
         case WM_ERASEBKGND:return 1;
-        case WM_DPICHANGED:{form.dpi=HIWORD(wp);form.target.Reset();auto old=form.font;auto sc=formScale();form.font=CreateFontW(-int(16*sc),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");SendMessageW(form.name,WM_SETFONT,reinterpret_cast<WPARAM>(form.font),TRUE);if(old)DeleteObject(old);SetWindowPos(form.name,nullptr,int(25*sc),int(76*sc),int((editorWidth-50)*sc),int(22*sc),SWP_NOZORDER|SWP_NOACTIVATE);auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);formResize(w);return 0;}
-        case WM_SIZE:if(form.target&&LOWORD(lp)&&HIWORD(lp)&&FAILED(form.target->Resize(D2D1::SizeU(LOWORD(lp),HIWORD(lp)))))form.target.Reset();InvalidateRect(w,nullptr,FALSE);return 0;
+        case WM_DPICHANGED:{form.dpi=HIWORD(wp);form.target.Reset();auto old=form.font;auto sc=formScale();form.font=CreateFontW(-int(16*sc),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");for(HWND field:{form.name,form.description})if(field)SendMessageW(field,WM_SETFONT,reinterpret_cast<WPARAM>(form.font),TRUE);if(old)DeleteObject(old);auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);formResize(w);return 0;}
+        case WM_SIZE:if(form.target&&LOWORD(lp)&&HIWORD(lp)&&FAILED(form.target->Resize(D2D1::SizeU(LOWORD(lp),HIWORD(lp)))))form.target.Reset();formLayoutFields(w);InvalidateRect(w,nullptr,FALSE);return 0;
+        case WM_MOUSEWHEEL:form.scroll=std::clamp(form.scroll-float(GET_WHEEL_DELTA_WPARAM(wp))/WHEEL_DELTA*55.f,0.f,std::max(0.f,formHeight()-form.viewport));formLayoutFields(w);InvalidateRect(w,nullptr,FALSE);return 0;
         case WM_MOUSEMOVE:{form.hoverX=GET_X_LPARAM(lp)/formScale();form.hoverY=GET_Y_LPARAM(lp)/formScale();TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,w,0};TrackMouseEvent(&t);InvalidateRect(w,nullptr,FALSE);return 0;}
         case WM_MOUSELEAVE:form.hoverX=form.hoverY=-1;InvalidateRect(w,nullptr,FALSE);return 0;
         case WM_LBUTTONUP:{
@@ -174,9 +215,10 @@ void createEvent(View& v,Date date,std::optional<Event> event,std::optional<D2D1
     auto anchor=location.value_or(addRect(v));POINT pos{LONG(anchor.right*scale(v)),LONG((anchor.bottom+28)*scale(v)+5)};ClientToScreen(v.window,&pos);
     int ww=int(editorWidth*formScale()),h=int(formHeight()*formScale());
     MONITORINFO m{sizeof(m)};GetMonitorInfoW(MonitorFromWindow(v.window,MONITOR_DEFAULTTONEAREST),&m);
+    h=std::min(h,int(m.rcWork.bottom-m.rcWork.top));
     int x=std::clamp(int(pos.x)-ww,int(m.rcWork.left),std::max(int(m.rcWork.left),int(m.rcWork.right)-ww));
     int y=std::clamp(int(pos.y),int(m.rcWork.top),std::max(int(m.rcWork.top),int(m.rcWork.bottom)-h));
     editor=CreateWindowExW(WS_EX_TOOLWINDOW,editorClass,L"顺序 Tasks",WS_POPUP|WS_CLIPCHILDREN,x,y,ww,h,v.window,nullptr,instance,nullptr);
-    if(editor){DWORD corner=2;DwmSetWindowAttribute(editor,33,&corner,sizeof(corner));applyWindowBrand(editor);EnableWindow(v.window,FALSE);ShowWindow(editor,SW_SHOW);SetFocus(form.name);}
+    if(editor){DWORD corner=2;DwmSetWindowAttribute(editor,33,&corner,sizeof(corner));applyWindowBrand(editor);EnableWindow(v.window,FALSE);ShowWindow(editor,SW_SHOW);SetFocus(form.name);auto n=GetWindowTextLengthW(form.name);SendMessageW(form.name,EM_SETSEL,n,n);}
     else error(v.window);
 }
