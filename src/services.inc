@@ -70,6 +70,16 @@ int visibleShade(){
     if(backgroundPreview())return light?mainView.draftLightShade:mainView.draftDarkShade;
     return light?lightShade:darkShade;
 }
+int visibleWallpaperX(){return backgroundPreview()?mainView.draftWallpaperX:wallpaperX;}
+int visibleWallpaperY(){return backgroundPreview()?mainView.draftWallpaperY:wallpaperY;}
+float wallpaperTextShadow(int shade){return .27f*std::clamp(1.f-shade/55.f,0.f,1.f);}
+// Cover without stretching or exposing empty borders; move within the available crop.
+D2D1_RECT_F wallpaperCrop(float iw,float ih,float w,float h,int offsetX,int offsetY){
+    float zoom=std::max(w/iw,h/ih),cw=std::min(iw,w/zoom),ch=std::min(ih,h/zoom);
+    float sx=(iw-cw)*(std::clamp(offsetX,-100,100)+100)/200.f;
+    float sy=(ih-ch)*(std::clamp(offsetY,-100,100)+100)/200.f;
+    return D2D1::RectF(sx,sy,sx+cw,sy+ch);
+}
 void repaintWallpaper(){
     for(auto* v:{&mainView,&trayView})if(v->window)InvalidateRect(v->window,nullptr,FALSE);
 }
@@ -89,8 +99,7 @@ void drawWallpaper(View& v,Paint& p){
     if(!v.wallpaperBitmap)return;
     auto size=logical(v),image=v.wallpaperBitmap->GetSize();float x=v.popup?0.f:58.f,w=size.width-x,h=size.height;
     if(w<=0||h<=0)return;
-    float zoom=std::max(w/image.width,h/image.height),cw=w/zoom,ch=h/zoom;
-    auto source=D2D1::RectF((image.width-cw)/2,(image.height-ch)/2,(image.width+cw)/2,(image.height+ch)/2);
+    auto source=wallpaperCrop(image.width,image.height,w,h,visibleWallpaperX(),visibleWallpaperY());
     auto dest=D2D1::RectF(x,0,size.width,size.height);
     p.rt->DrawBitmap(v.wallpaperBitmap.Get(),dest,1,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,source);
     float shade=visibleShade()/100.f;
@@ -141,13 +150,15 @@ void readSettings(){
     autostart=db.preference("autostart")=="true";wallpaperPresent=db.hasWallpaper();firstWeekday=0;
     auto shade=[&](const char* key,int fallback){try{auto value=db.preference(key);return value?std::clamp(std::stoi(*value),0,100):fallback;}catch(...){return fallback;}};
     darkShade=shade("wallpaperShadeDark",30);lightShade=shade("wallpaperShadeLight",25);
+    auto position=[&](const char* key){try{auto value=db.preference(key);return value?std::clamp(std::stoi(*value),-100,100):0;}catch(...){return 0;}};
+    wallpaperX=position("wallpaperX");wallpaperY=position("wallpaperY");
     lastFolder=wide(db.preference("wallpaperFolder").value_or(""));
     invalidateWallpapers();
     if(auto week=db.preference("firstWeekday");week&&week->size()==1&&(*week)[0]>='0'&&(*week)[0]<='6')firstWeekday=(*week)[0]-'0';
 }
 void resetPreferences(){
     Store db(database);db.preference("theme","DARK");db.preference("language","en");db.preference("closeToTray","true");
-    db.preference("firstWeekday","0");db.preference("autostart","false");db.preference("wallpaperFolder","");db.preference("wallpaperShadeDark","30");db.preference("wallpaperShadeLight","25");db.wallpaper({});
+    db.preference("firstWeekday","0");db.preference("autostart","false");db.preference("wallpaperFolder","");db.preference("wallpaperShadeDark","30");db.preference("wallpaperShadeLight","25");db.preference("wallpaperX","0");db.preference("wallpaperY","0");db.wallpaper({});
 }
 void applyWindowBrand(HWND w);
 void restoreBackup(View& v){

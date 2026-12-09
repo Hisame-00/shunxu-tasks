@@ -16,7 +16,7 @@ struct EditorState {
 EditorState form;
 constexpr float editorWidth=382;
 float formHeight(){
-    float h=418+(form.repeat==Repeat::weekly?42.f:0.f)+(form.error.empty()?0.f:30.f);
+    float h=404+(form.repeat==Repeat::weekly?42.f:0.f)+(form.error.empty()?0.f:30.f);
     if(form.panel==1)h+=260;
     if(form.panel==2)h+=190;
     return h;
@@ -107,8 +107,7 @@ void drawEditor(HWND w){
     p.border(D2D1::RectF(16,71,right,113),lineColor(),5);
     p.text(tr(L"Description (optional)",L"Описание (необязательно)"),D2D1::RectF(16,117,right,139),14,muted());
     p.border(D2D1::RectF(16,140,right,213),lineColor(),5);
-    p.text(L"Markdown · Shift+Enter",D2D1::RectF(16,214,right,233),11,muted());
-    float y=234;
+    float y=220;
     p.text(tr(L"Date",L"Дата"),D2D1::RectF(16,y,right,y+24),14,muted());y+=27;
     auto label=wide(date_string(form.date));
     if(ru)label=label.substr(8,2)+L"."+label.substr(5,2)+L"."+label.substr(0,4);
@@ -231,4 +230,15 @@ void createEvent(View& v,Date date,std::optional<Event> event,std::optional<D2D1
     editor=CreateWindowExW(WS_EX_TOOLWINDOW,editorClass,L"顺序 Tasks",WS_POPUP|WS_CLIPCHILDREN,x,y,ww,h,v.window,nullptr,instance,nullptr);
     if(editor){DWORD corner=2;DwmSetWindowAttribute(editor,33,&corner,sizeof(corner));applyWindowBrand(editor);EnableWindow(v.window,FALSE);ShowWindow(editor,SW_SHOW);SetFocus(form.name);auto n=GetWindowTextLengthW(form.name);SendMessageW(form.name,EM_SETSEL,n,n);}
     else error(v.window);
+}
+
+bool handleEditorKey(const MSG& msg,bool shift,bool control){
+    if(!editor||(msg.hwnd!=editor&&!IsChild(editor,msg.hwnd))||msg.message!=WM_KEYDOWN)return false;
+    if(msg.wParam==VK_ESCAPE){DestroyWindow(editor);return true;}
+    if(msg.wParam!=VK_RETURN)return false;
+    if((msg.hwnd==form.name||msg.hwnd==form.description)&&(shift||(msg.hwnd==form.description&&!control))){
+        SendMessageW(msg.hwnd,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(L"\r\n"));
+        return true;
+    }
+    try{formSave(editor);}catch(...){error(editor);}return true;
 }

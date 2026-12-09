@@ -53,6 +53,7 @@ HICON trayGlyph{},brandLarge{},brandSmall{};
 int firstWeekday=0;
 bool autostart=false,wallpaperPresent=false;
 int darkShade=30,lightShade=25; // percent, independent theme values
+int wallpaperX=0,wallpaperY=0; // normalized crop offset, -100 to 100
 std::filesystem::path lastFolder;
 std::optional<Event> editing;
 Date editorDate{};
@@ -84,9 +85,11 @@ struct View {
     std::vector<ScrollTrack> scrollTracks;
     bool draggingScroll{},dragGrid{};float dragStartY{},dragStartOffset{},dragTravel{},dragLimit{};
     HFONT searchFont{};
-    bool draggingShade{},leftPressed{};POINT pressPoint{};D2D1_RECT_F pressedRect{};bool pressedAction{};
+    int draggingSlider=-1;
+    bool leftPressed{};POINT pressPoint{};D2D1_RECT_F pressedRect{};bool pressedAction{};
     int draftDarkShade=30,draftLightShade=25;
-    D2D1_RECT_F shadeTrack{};
+    int draftWallpaperX=0,draftWallpaperY=0;
+    std::array<D2D1_RECT_F,3> wallpaperTracks{};
     UINT dpi=96;
     Page page=Page::today;Mode mode=Mode::month;Date anchor{},first{};
     std::optional<Date> selected;
@@ -183,7 +186,7 @@ void refresh(){
 D2D1_COLOR_F color(unsigned dark,unsigned bright){return D2D1::ColorF(light?bright:dark);}
 struct Paint {
     ID2D1RenderTarget* rt;
-    bool wallpaperInk{};
+    float wallpaperInk{};
     ComPtr<ID2D1SolidColorBrush> brush;
     explicit Paint(ID2D1RenderTarget* target):rt(target){require(rt->CreateSolidColorBrush(color(0xeeeeee,0x252525),brush.GetAddressOf()));}
     void fill(D2D1_RECT_F r,D2D1_COLOR_F c,float radius=0){
@@ -197,8 +200,8 @@ struct Paint {
         brush->SetColor(c);rt->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(a,b),brush.Get(),width);
     }
     void wrapped(IDWriteTextLayout* layout,float x,float y,D2D1_COLOR_F c){
-        if(wallpaperInk){brush->SetColor(light?D2D1::ColorF(1,1,1,.65f):D2D1::ColorF(0,0,0,.7f));
-            for(auto d:{D2D1::Point2F(-.7f,0),D2D1::Point2F(.7f,0),D2D1::Point2F(0,-.7f),D2D1::Point2F(0,.7f)})rt->DrawTextLayout(D2D1::Point2F(x+d.x,y+d.y),layout,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
+        if(wallpaperInk>.01f){brush->SetColor(light?D2D1::ColorF(1,1,1,wallpaperInk):D2D1::ColorF(0,0,0,wallpaperInk));
+            rt->DrawTextLayout(D2D1::Point2F(x,y+.8f),layout,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
         brush->SetColor(c);rt->DrawTextLayout(D2D1::Point2F(x,y),layout,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     float textWidth(const std::wstring& s,float size){
@@ -224,8 +227,8 @@ struct Paint {
             if(textFormats.size()>=64)textFormats.clear();
             textFormats.push_back(std::move(cached));found=std::prev(textFormats.end());
         }
-        if(wallpaperInk){brush->SetColor(light?D2D1::ColorF(1,1,1,.65f):D2D1::ColorF(0,0,0,.7f));
-            for(auto d:{D2D1::Point2F(-.7f,0),D2D1::Point2F(.7f,0),D2D1::Point2F(0,-.7f),D2D1::Point2F(0,.7f)})rt->DrawText(s.data(),UINT32(s.size()),found->format.Get(),D2D1::RectF(r.left+d.x,r.top+d.y,r.right+d.x,r.bottom+d.y),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
+        if(wallpaperInk>.01f){brush->SetColor(light?D2D1::ColorF(1,1,1,wallpaperInk):D2D1::ColorF(0,0,0,wallpaperInk));
+            rt->DrawText(s.data(),UINT32(s.size()),found->format.Get(),D2D1::RectF(r.left,r.top+.8f,r.right,r.bottom+.8f),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
         brush->SetColor(c);rt->DrawText(s.data(),UINT32(s.size()),found->format.Get(),r,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 };
@@ -274,9 +277,12 @@ void showMain();
 void navigate(View& v,Page page);
 #include "services.inc"
 #include "workspace.inc"
-void updateShade(View& v,float x){
-    auto r=v.shadeTrack;int value=int(std::round(std::clamp((x-r.left)/std::max(1.f,r.right-r.left),0.f,1.f)*100));
-    auto& shade=light?v.draftLightShade:v.draftDarkShade;if(shade==value)return;shade=value;repaintWallpaper();
+void updateWallpaperSlider(View& v,float x){
+    int i=v.draggingSlider;if(i<0||i>2)return;
+    auto r=v.wallpaperTracks[std::size_t(i)];float fraction=std::clamp((x-r.left)/std::max(1.f,r.right-r.left),0.f,1.f);
+    int value=i==0?int(std::round(fraction*100)):int(std::round(fraction*200))-100;
+    int& current=i==0?(light?v.draftLightShade:v.draftDarkShade):i==1?v.draftWallpaperY:v.draftWallpaperX;
+    if(current==value)return;current=value;repaintWallpaper();
 }
 void paint(View& v){
     if(!v.target){
@@ -298,12 +304,13 @@ void paint(View& v){
         if(i==2)p.line(cx-6,14,cx+6,14,c,1.3f);
     }
     rt->SetTransform(D2D1::Matrix3x2F::Translation(0,28));
-    drawWallpaper(v,p);if(!v.popup)drawNavigation(v,p);p.wallpaperInk=v.wallpaperBitmap.Get()!=nullptr&&visibleWallpaper();
+    drawWallpaper(v,p);if(!v.popup)drawNavigation(v,p);p.wallpaperInk=v.wallpaperBitmap.Get()!=nullptr&&visibleWallpaper()?wallpaperTextShadow(visibleShade()):0.f;
+    if(v.wallpaperBitmap.Get()&&visibleWallpaper())rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     if(v.popup||v.page==Page::today)drawToday(v,p);
     else if(v.page==Page::calendar)drawCalendar(v,p);
     else if(v.page==Page::search)drawSearch(v,p);
     else drawSettings(v,p);
-    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    rt->SetTransform(D2D1::Matrix3x2F::Identity());rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
     HRESULT hr=rt->EndDraw();if(hr==D2DERR_RECREATE_TARGET){v.wallpaperBitmap.Reset();v.wallpaperAttempted=false;v.target.Reset();}else require(hr);
 }
 void showView(View& v,bool popup);
@@ -359,7 +366,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         case WM_DPICHANGED:{v->dpi=HIWORD(wp);stopScroll(*v);if(v->searchBox){auto old=v->searchFont;v->searchFont=CreateFontW(-MulDiv(16,int(v->dpi),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");SendMessageW(v->searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v->searchFont),TRUE);if(old)DeleteObject(old);}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layoutSearch(*v);return 0;}
         case WM_GETMINMAXINFO:{auto m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={MulDiv(v->popup?310:760,int(v->dpi),96),MulDiv(v->popup?310:560,int(v->dpi),96)};return 0;}
         case WM_MOUSEMOVE:{v->hoverX=GET_X_LPARAM(lp)/scale(*v);v->hoverY=GET_Y_LPARAM(lp)/scale(*v)-28;v->chromeHover=-1;
-            if(v->draggingShade){updateShade(*v,v->hoverX);return 0;}
+            if(v->draggingSlider>=0){updateWallpaperSlider(*v,v->hoverX);return 0;}
             if(v->draggingScroll){auto& offset=v->dragGrid?v->gridOffset:v->offset;offset=std::clamp(v->dragStartOffset+(v->hoverY-v->dragStartY)*v->dragLimit/std::max(1.f,v->dragTravel),0.f,v->dragLimit);}
             if(v->hoverY<0){int index=int((logical(*v).width-v->hoverX-.01f)/44);if(index>=0&&index<(v->popup?1:3))v->chromeHover=index;}TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,w,0};TrackMouseEvent(&t);InvalidateRect(w,nullptr,FALSE);return 0;}
         case WM_MOUSELEAVE:v->hoverX=v->hoverY=-1;v->chromeHover=-1;InvalidateRect(w,nullptr,FALSE);return 0;
@@ -380,8 +387,10 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(guardedDown(w,pos))return 0;
             float x=pos.x/scale(*v),y=pos.y/scale(*v)-28;
             v->leftPressed=true;v->pressPoint=pos;
-            if(!v->popup&&v->page==Page::settings&&v->draftWallpaper&&inside(x,y,v->shadeTrack)){
-                stopScroll(*v);v->draggingShade=true;SetCapture(w);updateShade(*v,x);return 0;
+            if(!v->popup&&v->page==Page::settings&&v->draftWallpaper){
+                for(int i=0;i<3;++i)if(inside(x,y,v->wallpaperTracks[std::size_t(i)])){
+                    stopScroll(*v);v->draggingSlider=i;SetCapture(w);updateWallpaperSlider(*v,x);return 0;
+                }
             }
             for(auto it=v->actions.rbegin();it!=v->actions.rend();++it)if(inside(x,y,it->rect)){v->pressedRect=it->rect;v->pressedAction=true;break;}
             if(x>=logical(*v).width-15){
@@ -395,10 +404,10 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
                 }
             }return 0;
         }
-        case WM_CAPTURECHANGED:v->draggingScroll=v->draggingShade=false;v->leftPressed=false;return 0;
-        case WM_CANCELMODE:v->leftPressed=v->pressedAction=false;if(GetCapture()==w)ReleaseCapture();return 0;
+        case WM_CAPTURECHANGED:v->draggingScroll=false;v->draggingSlider=-1;v->leftPressed=false;return 0;
+        case WM_CANCELMODE:v->draggingSlider=-1;v->leftPressed=v->pressedAction=false;if(GetCapture()==w)ReleaseCapture();return 0;
         case WM_LBUTTONUP:{
-            if(v->draggingShade){v->draggingShade=false;v->leftPressed=false;ReleaseCapture();return 0;}
+            if(v->draggingSlider>=0){updateWallpaperSlider(*v,GET_X_LPARAM(lp)/scale(*v));v->draggingSlider=-1;v->leftPressed=false;ReleaseCapture();return 0;}
             if(!v->leftPressed)return 0;v->leftPressed=false;
             if(v->draggingScroll){v->draggingScroll=false;ReleaseCapture();return 0;}
             float x=GET_X_LPARAM(lp)/scale(*v),y=GET_Y_LPARAM(lp)/scale(*v)-28;
@@ -428,7 +437,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         }break;
         case WM_CLOSE:if(!v->popup&&!allowLeavingSettings(*v))return 0;if(!v->popup)saveGeometry(*v);if(!v->popup&&(!closeToTray||!trayReady)){shutdown();return 0;}DestroyWindow(w);return 0;
         case WM_DESTROY:if(!v->popup)clearTaskbarIdentity(w);break;
-        case WM_NCDESTROY:if(v->page==Page::settings){v->page=Page::today;v->wallpaperChanged=false;invalidateWallpapers();}if(clickGuard.owner==w)clickGuard={};v->draggingShade=v->leftPressed=false;KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
+        case WM_NCDESTROY:if(v->page==Page::settings){v->page=Page::today;v->wallpaperChanged=false;invalidateWallpapers();}if(clickGuard.owner==w)clickGuard={};v->draggingSlider=-1;v->leftPressed=false;KillTimer(w,4);KillTimer(w,2);stopScroll(*v);v->window=nullptr;v->searchBox=nullptr;if(v->searchFont){DeleteObject(v->searchFont);v->searchFont=nullptr;}v->wallpaperBitmap.Reset();v->wallpaperAttempted=false;v->target.Reset();std::vector<unsigned char>().swap(v->newWallpaper);std::vector<Occurrence>().swap(v->rows);std::vector<Occurrence>().swap(v->hits);std::vector<std::vector<Occurrence>>().swap(v->calendar);std::vector<Hit>().swap(v->actions);std::vector<View::ScrollTrack>().swap(v->scrollTracks);v->draggingScroll=false;v->offset=0;v->query.clear();v->rowWrap={};v->searchWrap={};v->tableOffsets.clear();std::vector<WrapCache>().swap(v->gridWrap);releaseGraphics();break;
         }
     }catch(...){if(message!=WM_PAINT)error(w);return 0;}
     return DefWindowProcW(w,message,wp,lp);
@@ -496,6 +505,10 @@ int uiSmoke(const std::filesystem::path& directory){
     checkUi(portableTaskbarId(L"C:\\TEST\\Data")==portableTaskbarId(L"c:\\test\\data")&&portableTaskbarId(L"C:\\TEST\\Data")!=portableTaskbarId(L"C:\\Other\\Data"),"Portable taskbar identity");
     if(std::filesystem::exists(database))throw std::runtime_error("UI test requires an isolated fresh database");
     auto d=today();std::int64_t first{};
+    checkUi(wallpaperTextShadow(0)>wallpaperTextShadow(30)&&wallpaperTextShadow(55)==0,"Adaptive text shadow");
+    auto leftCrop=wallpaperCrop(200,100,100,100,-100,0),rightCrop=wallpaperCrop(200,100,100,100,100,0);
+    auto topCrop=wallpaperCrop(100,200,100,100,0,-100),bottomCrop=wallpaperCrop(100,200,100,100,0,100);
+    checkUi(leftCrop.left==0&&rightCrop.right==200&&topCrop.top==0&&bottomCrop.bottom==200,"Wallpaper crop positions stay inside image");
     {Store db(database);for(int i=0;i<24;++i){auto name="Reading "+std::to_string(i);if(i==23)name+=" — "+std::string("Long event title with multiple words and одинаковым отступом строк. ")+std::string(220,'W');auto id=db.add({0,name,d,Repeat::daily,0,i==0?"**Description needle**\n| A | B |\n|---|---|\n| 1 | 2 |":""});if(i==0){first=id;db.mark(id,d,true);}}}
     registerClass(viewClass,viewProc);registerClass(editorClass,editorProc);
     auto redraw=[](View& v){checkUi(v.window!=nullptr,"Missing view");InvalidateRect(v.window,nullptr,FALSE);UpdateWindow(v.window);checkUi(v.target.Get()!=nullptr,"Render target not created");checkUi(!v.actions.empty(),"No actionable controls");checkUi(renderFailures==0,"Drawing exception");};
@@ -521,13 +534,21 @@ int uiSmoke(const std::filesystem::path& directory){
         SetWindowTextW(mainView.searchBox,L"Description needle");search(mainView);redraw(mainView);checkUi(!mainView.hits.empty(),"Search description");
         navigate(mainView,Page::settings);redraw(mainView);mainView.expanded=2;redraw(mainView);mainView.expanded=-1;
         navigate(mainView,Page::today);createEvent(mainView,d);checkUi(editor!=nullptr,"Editor not created");verifyEditShortcuts(form.name);checkUi(form.description!=nullptr,"Description editor missing");verifyEditShortcuts(form.description);
-        SendMessageW(form.description,WM_CHAR,VK_RETURN,0);checkUi(sourceText(form.description)=="\n","Multiline Enter");
+        for(HWND field:{form.name,form.description}){
+            SetWindowTextW(field,L"First");SendMessageW(field,EM_SETSEL,5,5);
+            MSG key{};key.hwnd=field;key.message=WM_KEYDOWN;key.wParam=VK_RETURN;
+            checkUi(handleEditorKey(key,true,false)&&editor!=nullptr,"Shift+Enter must not save");
+            SendMessageW(field,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(L"Second"));
+            checkUi(sourceText(field)=="First\nSecond","Shift+Enter inserts newline through real key routing");
+        }
+        MSG enter{};enter.hwnd=form.description;enter.message=WM_KEYDOWN;enter.wParam=VK_RETURN;
+        checkUi(handleEditorKey(enter,false,false)&&editor!=nullptr&&sourceText(form.description)=="First\nSecond\n","Description Enter inserts newline");
         InvalidateRect(editor,nullptr,FALSE);UpdateWindow(editor);checkUi(form.target.Get()!=nullptr&&!form.actions.empty()&&renderFailures==0,"Editor drawing");
         form.panel=1;form.browse=monthStart(d);formResize(editor);UpdateWindow(editor);checkUi(form.actions.size()>=42&&renderFailures==0,"Date grid drawing");
         form.panel=0;form.repeat=Repeat::weekly;formResize(editor);UpdateWindow(editor);checkUi(renderFailures==0,"Weekly editor drawing");
         form.panel=2;formResize(editor);UpdateWindow(editor);checkUi(form.actions.size()>=9&&renderFailures==0,"Six recurrence choices");
         form.scroll=std::max(0.f,formHeight()-form.viewport);formLayoutFields(editor);InvalidateRect(editor,nullptr,FALSE);UpdateWindow(editor);
-        auto carryOption=std::find_if(form.actions.begin(),form.actions.end(),[](auto& a){return inside(100,532-form.scroll,a.rect);});
+        auto carryOption=std::find_if(form.actions.begin(),form.actions.end(),[](auto& a){return inside(100,518-form.scroll,a.rect);});
         checkUi(carryOption!=form.actions.end(),"Carry-forward choice visible");auto selectCarry=carryOption->run;selectCarry();UpdateWindow(editor);
         checkUi(form.repeat==Repeat::until_done&&form.panel==0&&renderFailures==0,"Carry-forward editor selection");
         DestroyWindow(editor);
@@ -582,12 +603,15 @@ int uiSmoke(const std::filesystem::path& directory){
         navigate(mainView,Page::settings);redraw(mainView);auto oldBitmap=mainView.wallpaperBitmap.Get();auto oldTray=trayView.wallpaperBitmap.Get();int savedShade=visibleShade();
         if(light)mainView.draftLightShade=77;else mainView.draftDarkShade=77;
         redraw(mainView);redraw(trayView);checkUi(visibleShade()==77&&mainView.wallpaperBitmap.Get()==oldBitmap&&trayView.wallpaperBitmap.Get()==oldTray,"Immediate shade preview preserves bitmaps");
-        checkUi(settingsDirty(mainView),"Shade marks settings dirty");
+        mainView.draftWallpaperX=40;mainView.draftWallpaperY=-35;
+        redraw(mainView);redraw(trayView);checkUi(visibleWallpaperX()==40&&visibleWallpaperY()==-35&&mainView.wallpaperBitmap.Get()==oldBitmap&&trayView.wallpaperBitmap.Get()==oldTray,"Live positioning keeps bitmap cache");
+        checkUi(settingsDirty(mainView),"Shade and position mark settings dirty");
         checkUi(!resolveSettings(mainView,SettingsDecision::cancel)&&visibleShade()==77&&mainView.page==Page::settings,"Cancel leave retains draft");
-        checkUi(resolveSettings(mainView,SettingsDecision::discard)&&!settingsDirty(mainView)&&visibleShade()==savedShade,"Discard restores shade");
+        checkUi(resolveSettings(mainView,SettingsDecision::discard)&&!settingsDirty(mainView)&&visibleShade()==savedShade&&visibleWallpaperX()==wallpaperX&&visibleWallpaperY()==wallpaperY,"Discard restores shade and position");
         if(light)mainView.draftLightShade=63;else mainView.draftDarkShade=63;
+        mainView.draftWallpaperX=-50;mainView.draftWallpaperY=25;
         checkUi(resolveSettings(mainView,SettingsDecision::save)&&!settingsDirty(mainView)&&visibleShade()==63,"Save before leaving");
-        {Store db(database);checkUi(db.preference(light?"wallpaperShadeLight":"wallpaperShadeDark")=="63","Save persists shade");}
+        {Store db(database);checkUi(db.preference(light?"wallpaperShadeLight":"wallpaperShadeDark")=="63"&&db.preference("wallpaperX")=="-50"&&db.preference("wallpaperY")=="25","Save persists shade and position");}
         navigate(mainView,Page::today);redraw(mainView);checkUi(visibleShade()==63,"Navigation retains saved shade");
         {Store db(database);db.preference("wallpaperShadeDark","44");db.preference("wallpaperShadeLight","61");}readSettings();checkUi(darkShade==44&&lightShade==61,"Saved theme shades");
         DestroyWindow(trayView.window);
@@ -600,7 +624,7 @@ int uiSmoke(const std::filesystem::path& directory){
         readSettings();redraw(mainView);redraw(trayView);
         checkUi(!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Removed wallpaper retained");
         setWallpaper(2);resetPreferences();readSettings();redraw(mainView);redraw(trayView);
-        checkUi(darkShade==30&&lightShade==25,"Reset wallpaper shades");
+        checkUi(darkShade==30&&lightShade==25&&wallpaperX==0&&wallpaperY==0,"Reset wallpaper shades and position");
         checkUi(lastFolder.empty()&&!wallpaperPresent&&!mainView.wallpaperBitmap.Get()&&!trayView.wallpaperBitmap.Get(),"Reset retained wallpaper or folder");
         DestroyWindow(trayView.window);DestroyWindow(mainView.window);
         checkUi(!mainView.window&&!trayView.window&&!factory.Get()&&!writing.Get()&&textFormats.empty(),"Graphics resources retained");
@@ -646,10 +670,10 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int){
         if(!host)throw std::runtime_error("Cannot create resident host");
         taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");trayReady=installTray();
         if(!background||!trayReady)showMain();
-        MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){if(editor&&(msg.hwnd==editor||IsChild(editor,msg.hwnd))&&msg.message==WM_KEYDOWN){
-            if(msg.wParam==VK_ESCAPE){DestroyWindow(editor);continue;}
-            if(msg.wParam==VK_RETURN){try{formSave(editor);}catch(...){error(editor);}continue;}
-        }TranslateMessage(&msg);DispatchMessageW(&msg);}
+        MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){
+            if(handleEditorKey(msg,(GetKeyState(VK_SHIFT)&0x8000)!=0,(GetKeyState(VK_CONTROL)&0x8000)!=0))continue;
+            TranslateMessage(&msg);DispatchMessageW(&msg);
+        }
         return 0;
     }catch(...){error(nullptr);return 1;}
 }

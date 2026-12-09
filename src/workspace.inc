@@ -61,12 +61,13 @@ bool settingsDirty(const View& v){
     return !v.popup&&v.page==Page::settings&&(
         v.draftAuto!=autostart||v.draftTray!=closeToTray||v.draftLight!=light||v.draftRu!=ru||
         v.draftWeek!=firstWeekday||v.draftDarkShade!=darkShade||v.draftLightShade!=lightShade||
+        v.draftWallpaperX!=wallpaperX||v.draftWallpaperY!=wallpaperY||
         v.draftWallpaper!=wallpaperPresent||(v.wallpaperChanged&&v.draftWallpaper));
 }
 void resetSettingsDraft(View& v){
     bool changed=v.wallpaperChanged;
     v.draftAuto=autostart;v.draftTray=closeToTray;v.draftLight=light;v.draftRu=ru;v.draftWeek=firstWeekday;
-    v.draftDarkShade=darkShade;v.draftLightShade=lightShade;v.draftWallpaper=wallpaperPresent;
+    v.draftDarkShade=darkShade;v.draftLightShade=lightShade;v.draftWallpaperX=wallpaperX;v.draftWallpaperY=wallpaperY;v.draftWallpaper=wallpaperPresent;
     v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);v.expanded=-1;
     if(changed)invalidateWallpapers();else repaintWallpaper();
 }
@@ -75,6 +76,8 @@ void applySettings(View& v){
     Store db(database);db.preference("autostart",v.draftAuto?"true":"false");autostart=v.draftAuto;
     if(v.wallpaperChanged){db.wallpaper(v.newWallpaper);wallpaperPresent=db.hasWallpaper();}
     db.preference("wallpaperShadeDark",std::to_string(v.draftDarkShade));db.preference("wallpaperShadeLight",std::to_string(v.draftLightShade));darkShade=v.draftDarkShade;lightShade=v.draftLightShade;
+    db.preference("wallpaperX",std::to_string(v.draftWallpaperX));db.preference("wallpaperY",std::to_string(v.draftWallpaperY));
+    wallpaperX=v.draftWallpaperX;wallpaperY=v.draftWallpaperY;
     db.preference("theme",v.draftLight?"LIGHT":"DARK");db.preference("language",v.draftRu?"ru":"en");db.preference("closeToTray",v.draftTray?"true":"false");db.preference("firstWeekday",std::to_string(v.draftWeek));
     if(v.wallpaperChanged||light!=v.draftLight)invalidateWallpapers();light=v.draftLight;ru=v.draftRu;closeToTray=v.draftTray;firstWeekday=v.draftWeek;
     applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);
@@ -383,20 +386,28 @@ void drawSettings(View& v,Paint& p){
     p.text(v.draftWallpaper?tr(L"Image selected",L"Изображение установлено"):tr(L"No image",L"Без изображения"),D2D1::RectF(statusLeft,y,removeX-8,y+32),13,muted(),false,false,true);
     button(v,p,D2D1::RectF(removeX,y,chooseX-8,y+32),tr(L"Remove",L"Убрать"),[&v]{v.draftWallpaper=false;v.wallpaperChanged=true;std::vector<unsigned char>().swap(v.newWallpaper);invalidateWallpapers();},true,false,14);
     button(v,p,D2D1::RectF(chooseX,y,right,y+32),tr(L"Choose image",L"Выбрать изображение"),[&v]{chooseWallpaper(v);},true,false,14);y+=46;
-    // The theme currently displayed determines which saved/draft shade is edited.
-    auto& shade=light?v.draftLightShade:v.draftDarkShade;int savedShade=light?lightShade:darkShade;
-    p.text(tr(L"Background dimming",L"Приглушение фона"),D2D1::RectF(l,y,x-10,y+32),16,fg(),false,false,true);
-    auto revert=D2D1::RectF(right-88,y,right,y+32);
-    auto track=D2D1::RectF(x,y+5,right-140,y+27);v.shadeTrack=track;
-    auto trackInk=lineColor();p.fill(D2D1::RectF(track.left,y+14,track.right,y+18),trackInk,2);
-    float knob=track.left+(track.right-track.left)*shade/100.f;
-    p.fill(D2D1::RectF(track.left,y+14,knob,y+18),accent(),2);
-    p.brush->SetColor(v.draftWallpaper?fg():muted());p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knob,y+16),6,6),p.brush.Get());
-    p.text(std::to_wstring(shade)+L"%",D2D1::RectF(right-138,y,right-92,y+32),14,fg(),false,true);
-    if(shade!=savedShade)button(v,p,revert,tr(L"Revert",L"Вернуть"),[&v]{if(light)v.draftLightShade=lightShade;else v.draftDarkShade=darkShade;repaintWallpaper();},true,false,14);
-    else{p.border(revert,lineColor(),5);p.text(tr(L"Revert",L"Вернуть"),revert,14,muted(),false,true);}
-    v.shadeTrack.top=std::max(v.shadeTrack.top,65.f);v.shadeTrack.bottom=std::min(v.shadeTrack.bottom,z.height-55);
-    y+=43;
+    // Three live sliders with the same Apply/Cancel/Revert semantics.
+    auto slider=[&](int index,const wchar_t* label,int value,int saved,int minimum,int maximum){
+        p.text(label,D2D1::RectF(l,y,x-10,y+32),16,fg(),false,false,true);
+        auto revert=D2D1::RectF(right-88,y,right,y+32);
+        auto track=D2D1::RectF(x,y+5,right-140,y+27);
+        v.wallpaperTracks[std::size_t(index)]=track;
+        float knob=track.left+(track.right-track.left)*(value-minimum)/float(maximum-minimum);
+        auto trackInk=lineColor();p.fill(D2D1::RectF(track.left,y+14,track.right,y+18),trackInk,2);
+        if(index==0)p.fill(D2D1::RectF(track.left,y+14,knob,y+18),accent(),2);
+        else{float center=(track.left+track.right)/2;p.line(center,y+10,center,y+22,accent());p.fill(D2D1::RectF(std::min(center,knob),y+14,std::max(center,knob),y+18),accent(),2);}
+        p.brush->SetColor(v.draftWallpaper?fg():muted());p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knob,y+16),6,6),p.brush.Get());
+        auto number=(index&&value>0?std::wstring(L"+"):std::wstring{})+std::to_wstring(value)+L"%";
+        p.text(number,D2D1::RectF(right-138,y,right-92,y+32),13,fg(),false,true);
+        if(value!=saved)button(v,p,revert,tr(L"Revert",L"Вернуть"),[&v,index]{if(index==0){if(light)v.draftLightShade=lightShade;else v.draftDarkShade=darkShade;}else if(index==1)v.draftWallpaperY=wallpaperY;else v.draftWallpaperX=wallpaperX;repaintWallpaper();},true,false,14);
+        else{p.border(revert,lineColor(),5);p.text(tr(L"Revert",L"Вернуть"),revert,14,muted(),false,true);}
+        auto& clipped=v.wallpaperTracks[std::size_t(index)];clipped.top=std::max(clipped.top,65.f);clipped.bottom=std::min(clipped.bottom,z.height-55);
+        y+=38;
+    };
+    slider(0,tr(L"Background dimming",L"Приглушение фона"),light?v.draftLightShade:v.draftDarkShade,light?lightShade:darkShade,0,100);
+    slider(1,tr(L"Vertical position",L"Положение по вертикали"),v.draftWallpaperY,wallpaperY,-100,100);
+    slider(2,tr(L"Horizontal position",L"Положение по горизонтали"),v.draftWallpaperX,wallpaperX,-100,100);
+    y+=5;
     auto r=D2D1::RectF(l,y,l+22,y+22);if(inside(v.hoverX,v.hoverY,r))p.fill(r,surface(),4);p.border(r,accent(),4);
     if(v.draftTray){p.line(l+5,y+5,l+17,y+17,fg(),1.5f);p.line(l+17,y+5,l+5,y+17,fg(),1.5f);}
     p.text(tr(L"Close to tray",L"При закрытии сворачивать в трей"),D2D1::RectF(l+31,y-4,right,y+28),16,fg());hit(v,D2D1::RectF(l,y,right,y+26),[&v]{v.draftTray=!v.draftTray;});y+=34;
