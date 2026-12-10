@@ -207,7 +207,7 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
     for(std::size_t i=visibleRow(v.rowWrap,v.offset);i<v.rows.size();++i){
         float yy=y+starts[i]-v.offset;if(yy>=bottom)break;
         auto& row=v.rows[i];
-        if(!v.popup&&v.page==Page::today){auto area=D2D1::RectF(l,std::max(y,yy),cards?std::min(w-18,l+832.f):w-18,std::min(bottom,y+starts[i+1]-v.offset));v.taskRects.emplace_back(i,area);if(v.dragTask&&v.dropTask==i&&*v.dragTask!=i){float edge=*v.dragTask<i?area.bottom-2:area.top+2;p.line(area.left,edge,area.right,edge,accent(),2);}}
+        if(!v.popup&&v.page==Page::today){auto area=D2D1::RectF(l,std::max(y,yy),cards?std::min(w-18,l+832.f):w-18,std::min(bottom,y+starts[i+1]-v.offset));v.taskRects.emplace_back(i,area);}
         if(cards){float right=v.popup?w-18:std::min(w-18,l+850.f-18);auto panel=D2D1::RectF(l-7,yy+1,right,y+starts[i+1]-v.offset-3);
             if(v.popup)taskGlass(p,panel,!row.event.description.empty());else todayTaskGlass(p,panel,!row.event.description.empty());}
         auto r=D2D1::RectF(l,yy+(height-22)/2,l+22,yy+(height+22)/2);
@@ -227,6 +227,7 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
         }
         if(!v.popup){float menuRight=cards?std::min(w-18,l+850.f-18):w-18;auto m=D2D1::RectF(menuRight-31,yy+7,menuRight-5,yy+height-7);if(inside(v.hoverX,v.hoverY,m))p.fill(m,glassSelection(),5);p.text(L"⋯",m,17,muted(),false,true);
             m.top=std::max(m.top,y);m.bottom=std::min(m.bottom,bottom);if(m.bottom>m.top)hit(v,m,[&v,i,m]{rowMenu(v,i,int(m.right*scale(v)),int((m.bottom+28)*scale(v)));});}
+        if(v.dragTask&&v.dropTask==i&&*v.dragTask!=i&&!v.taskRects.empty()){auto area=v.taskRects.back().second;float edge=*v.dragTask<i?area.bottom-2:area.top+2;p.line(area.left,edge,area.right,edge,accent(),2);}
         p.wallpaperInk=shadow;
     }
     p.rt->PopAxisAlignedClip();scrollbar(v,p,y,bottom,starts.back(),v.offset);
@@ -456,7 +457,7 @@ void drawSettings(View& v,Paint& p){
     p.rt->PopAxisAlignedClip();for(std::size_t i=startActions;i<v.actions.size();++i){auto& clipped=v.actions[i].rect;clipped.top=std::max(clipped.top,65.f);clipped.bottom=std::min(clipped.bottom,z.height-55);}
     v.scrollLimit=std::max(0.f,y+v.offset+50-(z.height-55));clamp(v);
     scrollbar(v,p,65,z.height-55,z.height-120+v.scrollLimit,v.offset);
-    auto about=fg();about.a=.45f;p.text(L"Shunxu-Tasks · 1.1.0",D2D1::RectF(l,z.height-23,right,z.height-9),11,about);
+    auto about=fg();about.a=.45f;p.text(L"Shunxu-Tasks · 1.2.0-dev",D2D1::RectF(l,z.height-23,right,z.height-9),11,about);
     button(v,p,D2D1::RectF(l+130,z.height-45,l+250,z.height-13),tr(L"License",L"Лицензия"),[&v]{showLicense(v.window);},true,false,14);
     button(v,p,D2D1::RectF(z.width-180,z.height-45,z.width-20,z.height-13),tr(L"Reset settings",L"Сбросить настройки"),[&v]{
         if(!confirm(v.window,tr(L"Reset settings?",L"Сбросить настройки?")))return;

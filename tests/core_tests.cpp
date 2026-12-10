@@ -116,6 +116,8 @@ int main(){
         {
             Store db(path);auto carry=db.add({0,"Laboratory",d,Repeat::until_done,0});
             auto projected=db.range(d,d+days{4},true,d+days{2});
+            auto extra=db.add({0,"Ordering test",d+days{2},Repeat::once,0});db.taskOrder({extra,carry});
+            auto ordered=db.day(d+days{2},true,d+days{2});require(ordered.size()>=2&&ordered[0].event.id==extra&&ordered[1].event.id==carry,"manual ordering");db.erase(extra);db.taskOrder({});
             for(int i=0;i<5;++i)require(std::count_if(projected[i].begin(),projected[i].end(),[&](const auto& r){return r.event.id==carry;})==(i==2?1:0),"carry occupies only current date");
             auto has=[&](Date day){auto rows=db.day(day);return std::find_if(rows.begin(),rows.end(),[&](auto& r){return r.event.id==carry;})!=rows.end();};
             require(!has(d-days{1})&&has(d)&&has(d+days{9}),"carry-forward across missed days");
