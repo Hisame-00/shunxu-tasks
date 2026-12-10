@@ -89,6 +89,7 @@ struct View {
     int draggingSlider=-1;
     std::vector<std::pair<std::size_t,D2D1_RECT_F>> taskRects;
     std::optional<std::size_t> dragTask,dropTask;
+    float dragPressX{},dragPressY{},dragPointerX{},dragPointerY{};
     bool leftPressed{};POINT pressPoint{};D2D1_RECT_F pressedRect{};bool pressedAction{};
     int draftDarkShade=30,draftLightShade=25;
     int draftWallpaperX=0,draftWallpaperY=0;
@@ -179,6 +180,7 @@ Date weekStart(Date d){
 Date monthStart(Date d){auto x=std::chrono::year_month_day{d};return Date{x.year()/x.month()/1};}
 Date shiftMonth(Date d,int n){auto x=std::chrono::year_month_day{monthStart(d)}+std::chrono::months{n};return Date{x};}
 void load(View& v){
+    if(v.dragTask){v.dragTask.reset();v.dropTask.reset();if(GetCapture()==v.window)ReleaseCapture();}
     Store db(database);v.date=today();v.rowWrap={};v.gridWrap.clear();v.tableOffsets.clear();
     if(v.popup||v.page==Page::today){v.rows=db.day(v.date,!v.popup,v.date);}
     else if(v.page!=Page::calendar){std::vector<Occurrence>().swap(v.rows);}
@@ -389,12 +391,13 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         case WM_DPICHANGED:{v->dpi=HIWORD(wp);stopScroll(*v);if(v->searchBox){auto old=v->searchFont;v->searchFont=CreateFontW(-MulDiv(16,int(v->dpi),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");SendMessageW(v->searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(v->searchFont),TRUE);if(old)DeleteObject(old);}clearWallpaper(*v);v->target.Reset();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layoutSearch(*v);return 0;}
         case WM_GETMINMAXINFO:{auto m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={MulDiv(v->popup?310:760,int(v->dpi),96),MulDiv(v->popup?310:560,int(v->dpi),96)};return 0;}
         case WM_MOUSEMOVE:{v->hoverX=GET_X_LPARAM(lp)/scale(*v);v->hoverY=GET_Y_LPARAM(lp)/scale(*v)-28;v->chromeHover=-1;
-            if(v->dragTask){v->dropTask.reset();for(auto& [i,r]:v->taskRects)if(inside(v->hoverX,v->hoverY,r)){v->dropTask=i;break;}InvalidateRect(w,nullptr,FALSE);return 0;}
+            if(v->dragTask){v->dragPointerX=v->hoverX;v->dragPointerY=v->hoverY;v->dropTask.reset();for(auto& [i,r]:v->taskRects)if(inside(v->hoverX,v->hoverY,r)){v->dropTask=i;break;}InvalidateRect(w,nullptr,FALSE);return 0;}
             if(v->draggingSlider>=0){updateWallpaperSlider(*v,v->hoverX);return 0;}
             if(v->draggingScroll){auto& offset=v->dragGrid?v->gridOffset:v->offset;offset=std::clamp(v->dragStartOffset+(v->hoverY-v->dragStartY)*v->dragLimit/std::max(1.f,v->dragTravel),0.f,v->dragLimit);}
             if(v->hoverY<0){int index=int((logical(*v).width-v->hoverX-.01f)/44);if(index>=0&&index<(v->popup?1:3))v->chromeHover=index;}TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,w,0};TrackMouseEvent(&t);InvalidateRect(w,nullptr,FALSE);return 0;}
         case WM_MOUSELEAVE:v->hoverX=v->hoverY=-1;v->chromeHover=-1;InvalidateRect(w,nullptr,FALSE);return 0;
         case WM_MOUSEWHEEL:{
+            if(v->dragTask)return 0;
             POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(w,&pos);
             float delta=float(GET_WHEEL_DELTA_WPARAM(wp))/WHEEL_DELTA*rowHeight*3;
             if(!v->scrolling){v->scrollGoal=v->offset;v->gridGoal=v->gridOffset;}
@@ -418,7 +421,7 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
             }
             for(auto it=v->actions.rbegin();it!=v->actions.rend();++it)if(inside(x,y,it->rect)){v->pressedRect=it->rect;v->pressedAction=true;break;}
             if(!v->pressedAction&&!v->popup&&v->page==Page::today){
-                for(auto& [i,r]:v->taskRects)if(inside(x,y,r)){stopScroll(*v);v->dragTask=i;v->dropTask=i;SetCapture(w);return 0;}
+                for(auto& [i,r]:v->taskRects)if(inside(x,y,r)){stopScroll(*v);v->dragTask=i;v->dropTask=i;v->dragPressX=v->dragPointerX=x;v->dragPressY=v->dragPointerY=y;SetCapture(w);InvalidateRect(w,nullptr,FALSE);return 0;}
             }
             if(x>=logical(*v).width-15){
                 stopScroll(*v);
@@ -431,11 +434,14 @@ LRESULT CALLBACK viewProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
                 }
             }return 0;
         }
-        case WM_CAPTURECHANGED:v->dragTask.reset();v->dropTask.reset();v->draggingScroll=false;v->draggingSlider=-1;v->leftPressed=false;return 0;
+        case WM_CAPTURECHANGED:if(v->dragTask)InvalidateRect(w,nullptr,FALSE);v->dragTask.reset();v->dropTask.reset();v->draggingScroll=false;v->draggingSlider=-1;v->leftPressed=false;return 0;
         case WM_CANCELMODE:v->draggingSlider=-1;v->leftPressed=v->pressedAction=false;if(GetCapture()==w)ReleaseCapture();return 0;
         case WM_LBUTTONUP:{
             if(v->dragTask){
-                auto from=*v->dragTask;auto to=v->dropTask;v->dragTask.reset();v->dropTask.reset();v->leftPressed=false;ReleaseCapture();
+                auto from=*v->dragTask;std::optional<std::size_t> to;
+                float x=GET_X_LPARAM(lp)/scale(*v),y=GET_Y_LPARAM(lp)/scale(*v)-28;
+                for(auto& [i,r]:v->taskRects)if(inside(x,y,r)){to=i;break;}
+                v->dragTask.reset();v->dropTask.reset();v->leftPressed=false;ReleaseCapture();
                 if(to&&from!=*to&&from<v->rows.size()&&*to<v->rows.size()){
                     Store db(database);auto order=db.taskOrder();auto all=db.events();
                     for(auto& e:all)if(std::find(order.begin(),order.end(),e.id)==order.end())order.push_back(e.id);

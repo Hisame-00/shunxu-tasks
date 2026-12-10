@@ -204,18 +204,24 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
     if(visible<=0)return;
     p.rt->PushAxisAlignedClip(D2D1::RectF(l-(cards?8:0),y,w-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
     if(v.rows.empty()){p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l,y,w-20,y+28),15,secondary(v));}
-    for(std::size_t i=visibleRow(v.rowWrap,v.offset);i<v.rows.size();++i){
-        float yy=y+starts[i]-v.offset;if(yy>=bottom)break;
+    const float cardRight=cards&&!v.popup?std::min(w-18,l+832.f):w-18;
+    auto drawTask=[&](std::size_t i,float yy,bool lifted){
         auto& row=v.rows[i];
-        if(!v.popup&&v.page==Page::today){auto area=D2D1::RectF(l,std::max(y,yy),cards?std::min(w-18,l+832.f):w-18,std::min(bottom,y+starts[i+1]-v.offset));v.taskRects.emplace_back(i,area);}
-        if(cards){float right=v.popup?w-18:std::min(w-18,l+850.f-18);auto panel=D2D1::RectF(l-7,yy+1,right,y+starts[i+1]-v.offset-3);
+        const float rowSize=starts[i+1]-starts[i];
+        auto panel=D2D1::RectF(l-7,yy+1,cardRight,yy+rowSize-3);
+        if(lifted){
+            auto shadow=panel;shadow.left+=2;shadow.right+=2;shadow.top+=3;shadow.bottom+=3;
+            p.fill(shadow,D2D1::ColorF(0.f,0.f,0.f,light?.10f:.24f),7);
+            auto fill=color(0x303030,0xf5f5f5);fill.a=.97f;
+            p.fill(panel,fill,6);auto edge=accent();edge.a=.75f;p.border(panel,edge,6);
+        }else if(cards){
             if(v.popup)taskGlass(p,panel,!row.event.description.empty());else todayTaskGlass(p,panel,!row.event.description.empty());}
         auto r=D2D1::RectF(l,yy+(height-22)/2,l+22,yy+(height+22)/2);
-        if(inside(v.hoverX,v.hoverY,r))p.fill(r,surface(),4);
+        if(!v.dragTask&&inside(v.hoverX,v.hoverY,r))p.fill(r,surface(),4);
         p.border(r,cards?fg():accent(),4);if(row.done){p.line(r.left+5,r.top+5,r.right-5,r.bottom-5,fg(),1.5f);p.line(r.right-5,r.top+5,r.left+5,r.bottom-5,fg(),1.5f);}
         auto click=r;click.top=std::max(click.top,y);click.bottom=std::min(click.bottom,bottom);
         if(click.bottom>click.top)hit(v,click,[&v,i]{auto row=v.rows.at(i);{Store db(database);db.mark(row.event.id,row.date,!row.done);}refresh();});
-        float shadow=p.wallpaperInk;if(cards)p.wallpaperInk=0;
+        float shadow=p.wallpaperInk;if(cards||lifted)p.wallpaperInk=0;
         auto nameColor=fg();if(row.done)nameColor.a=cards?.76f:.62f;
         auto layout=wrapLayout(row.event.name,format.Get(),textRight-textX);
         float titleTop=yy+(height-wrapLine(font))/2;
@@ -225,10 +231,30 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
             auto begin=v.actions.size();descriptionLayout(row.event.description,textRight-textX,&p,&v,&row,textX,titleTop+layoutHeight(layout.Get())+5,ink);
             for(std::size_t j=begin;j<v.actions.size();++j){v.actions[j].rect.top=std::max(v.actions[j].rect.top,y);v.actions[j].rect.bottom=std::min(v.actions[j].rect.bottom,bottom);}
         }
-        if(!v.popup){float menuRight=cards?std::min(w-18,l+850.f-18):w-18;auto m=D2D1::RectF(menuRight-31,yy+7,menuRight-5,yy+height-7);if(inside(v.hoverX,v.hoverY,m))p.fill(m,glassSelection(),5);p.text(L"⋯",m,17,muted(),false,true);
+        if(!v.popup){float menuRight=cards?std::min(w-18,l+850.f-18):w-18;auto m=D2D1::RectF(menuRight-31,yy+7,menuRight-5,yy+height-7);if(!v.dragTask&&inside(v.hoverX,v.hoverY,m))p.fill(m,glassSelection(),5);p.text(L"⋯",m,17,muted(),false,true);
             m.top=std::max(m.top,y);m.bottom=std::min(m.bottom,bottom);if(m.bottom>m.top)hit(v,m,[&v,i,m]{rowMenu(v,i,int(m.right*scale(v)),int((m.bottom+28)*scale(v)));});}
-        if(v.dragTask&&v.dropTask==i&&*v.dragTask!=i&&!v.taskRects.empty()){auto area=v.taskRects.back().second;float edge=*v.dragTask<i?area.bottom-2:area.top+2;p.line(area.left,edge,area.right,edge,accent(),2);}
         p.wallpaperInk=shadow;
+    };
+    for(std::size_t i=visibleRow(v.rowWrap,v.offset);i<v.rows.size();++i){
+        float yy=y+starts[i]-v.offset;if(yy>=bottom)break;
+        auto area=D2D1::RectF(l,std::max(y,yy),cardRight,std::min(bottom,y+starts[i+1]-v.offset));
+        if(!v.popup&&v.page==Page::today)v.taskRects.emplace_back(i,area);
+        if(v.dragTask==i){
+            auto placeholder=D2D1::RectF(l-7,yy+1,cardRight,y+starts[i+1]-v.offset-3);
+            auto ink=accent();ink.a=.12f;p.fill(placeholder,ink,6);ink.a=.38f;p.border(placeholder,ink,6);
+        }else drawTask(i,yy,false);
+        if(v.dragTask&&v.dropTask==i&&*v.dragTask!=i){float edge=*v.dragTask<i?area.bottom-2:area.top+2;p.line(area.left,edge,area.right,edge,accent(),2);}
+    }
+    if(v.dragTask&&*v.dragTask<v.rows.size()){
+        auto i=*v.dragTask;auto count=v.actions.size();
+        D2D1_MATRIX_3X2_F original{};p.rt->GetTransform(&original);
+        auto dx=v.dragPointerX-v.dragPressX;
+        // Keep the lifted card inside the list horizontally, allowing a small sideways motion.
+        dx=std::clamp(dx,-(cards?2.f:0.f),std::max(0.f,w-12-cardRight));
+        auto translated=original;translated._31+=dx;p.rt->SetTransform(translated);
+        drawTask(i,y+starts[i]-v.offset+v.dragPointerY-v.dragPressY,true);
+        p.rt->SetTransform(original);
+        v.actions.resize(count);
     }
     p.rt->PopAxisAlignedClip();scrollbar(v,p,y,bottom,starts.back(),v.offset);
 }
