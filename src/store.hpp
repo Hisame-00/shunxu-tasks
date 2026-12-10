@@ -21,7 +21,7 @@ public:
     // Effective windows, including the completion-day cutoff of carry-forward events.
     std::vector<Window> schedule(Date last,std::optional<Date> asOf={}) const;
     std::vector<std::vector<Occurrence>> range(Date first,Date last,bool descriptions=true,std::optional<Date> asOf={}) const;
-    std::vector<Occurrence> day(Date date,bool descriptions=true) const;
+    std::vector<Occurrence> day(Date date,bool descriptions=true,std::optional<Date> asOf={}) const;
     void mark(std::int64_t id,Date date,bool done);
     std::vector<std::int64_t> taskOrder() const;
     void taskOrder(const std::vector<std::int64_t>& ids);
