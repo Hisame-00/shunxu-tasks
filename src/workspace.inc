@@ -59,7 +59,8 @@ void search(View& v){
             }
             if(v.hits.size()>=10000)break;
         }
-        std::sort(v.hits.begin(),v.hits.end(),[](auto& a,auto& b){return a.date!=b.date?a.date<b.date:a.event.id<b.event.id;});
+        auto order=db.taskOrder();std::map<std::int64_t,std::size_t> ranks;for(std::size_t i=0;i<order.size();++i)ranks.emplace(order[i],i);auto rank=[&](auto id){auto it=ranks.find(id);return it==ranks.end()?order.size():it->second;};
+        std::stable_sort(v.hits.begin(),v.hits.end(),[&](auto& a,auto& b){return a.date!=b.date?a.date<b.date:rank(a.event.id)<rank(b.event.id);});
     }
     InvalidateRect(v.window,nullptr,FALSE);
 }
@@ -192,6 +193,7 @@ std::size_t visibleRow(const WrapCache& cache,float offset){
     return it==cache.starts.begin()?0:std::size_t(it-cache.starts.begin()-1);
 }
 void drawRows(View& v,Paint& p,float y,float bottom,float height){
+    v.taskRects.clear();
     auto w=logical(v).width,l=left(v);
     float visible=std::max(0.f,bottom-y),font=v.popup?15.f:16.f,textX=l+31,textRight=w-(v.popup?18:58);
     bool cards=v.wallpaperBitmap.Get()&&(v.popup||v.page==Page::today);
@@ -205,6 +207,7 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
     for(std::size_t i=visibleRow(v.rowWrap,v.offset);i<v.rows.size();++i){
         float yy=y+starts[i]-v.offset;if(yy>=bottom)break;
         auto& row=v.rows[i];
+        if(!v.popup&&v.page==Page::today){auto area=D2D1::RectF(l,std::max(y,yy),cards?std::min(w-18,l+832.f):w-18,std::min(bottom,y+starts[i+1]-v.offset));v.taskRects.emplace_back(i,area);if(v.dragTask&&v.dropTask==i&&*v.dragTask!=i){float edge=*v.dragTask<i?area.bottom-2:area.top+2;p.line(area.left,edge,area.right,edge,accent(),2);}}
         if(cards){float right=v.popup?w-18:std::min(w-18,l+850.f-18);auto panel=D2D1::RectF(l-7,yy+1,right,y+starts[i+1]-v.offset-3);
             if(v.popup)taskGlass(p,panel,!row.event.description.empty());else todayTaskGlass(p,panel,!row.event.description.empty());}
         auto r=D2D1::RectF(l,yy+(height-22)/2,l+22,yy+(height+22)/2);

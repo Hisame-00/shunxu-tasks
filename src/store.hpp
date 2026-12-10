@@ -23,6 +23,8 @@ public:
     std::vector<std::vector<Occurrence>> range(Date first,Date last,bool descriptions=true,std::optional<Date> asOf={}) const;
     std::vector<Occurrence> day(Date date,bool descriptions=true) const;
     void mark(std::int64_t id,Date date,bool done);
+    std::vector<std::int64_t> taskOrder() const;
+    void taskOrder(const std::vector<std::int64_t>& ids);
     void erase(std::int64_t id);
     bool hasWallpaper() const;
     std::vector<unsigned char> wallpaper() const;

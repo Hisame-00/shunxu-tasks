@@ -191,7 +191,19 @@ std::vector<std::vector<Occurrence>> Store::range(Date first,Date last,bool desc
             out[static_cast<std::size_t>((d-first).count())].push_back({w.event,d,done});
         }
     }
+    auto order=taskOrder();std::map<std::int64_t,std::size_t> ranks;
+    for(std::size_t i=0;i<order.size();++i)ranks.emplace(order[i],i);
+    auto rank=[&](std::int64_t id){auto it=ranks.find(id);return it==ranks.end()?order.size():it->second;};
+    for(auto& rows:out)std::stable_sort(rows.begin(),rows.end(),[&](const auto& a,const auto& b){return rank(a.event.id)<rank(b.event.id);});
     return out;
+}
+std::vector<std::int64_t> Store::taskOrder()const{
+    std::vector<std::int64_t> ids;auto value=preference("taskOrder").value_or("");
+    std::size_t pos=0;while(pos<value.size()){auto end=value.find(',',pos);if(end==std::string::npos)end=value.size();try{auto id=std::stoll(value.substr(pos,end-pos));if(id>0)ids.push_back(id);}catch(...){}pos=end+1;}
+    return ids;
+}
+void Store::taskOrder(const std::vector<std::int64_t>& ids){
+    std::string value;for(auto id:ids){if(!value.empty())value+=',';value+=std::to_string(id);}preference("taskOrder",value);
 }
 std::vector<Occurrence> Store::day(Date date,bool descriptions,std::optional<Date> asOf)const{return range(date,date,descriptions,asOf).front();}
 void Store::mark(std::int64_t id,Date date,bool done){
