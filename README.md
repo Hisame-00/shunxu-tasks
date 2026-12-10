@@ -8,7 +8,7 @@ No accounts, telemetry, cloud services or installation.
 
 English and Russian languages. Light and dark themes.
 
-**Version 1.1.0**
+**Version 1.2.0**
 
 ## Screenshots
 
@@ -35,7 +35,9 @@ These photographs are used for demonstration only. They are not bundled with the
 
 - Today, Calendar (day/week/month/year), Search and Settings.
 - Daily, weekly, monthly and yearly recurrence, until completed, or no repeat.
-- Tasks that carry forward until completed; undoing completion resumes them.
+- Unfinished carry-forward tasks appear on the current date (or their future start date) and move to the next day without leaving duplicate unfinished entries. Completed tasks remain on their completion date.
+- Drag tasks up or down in Today; their saved order is shared with the calendar, search and tray.
+- Automatic system time zone or a manually selected Windows time zone, with local daylight-saving rules.
 - Independent completion for each date; historical versions preserved when editing.
 - Separate event titles and optional descriptions, with multiline editing and no application-defined character limit.
 - Native Markdown formatting: headings, emphasis, strikethrough, lists, inline code and pipe tables.
@@ -63,6 +65,8 @@ Backup files are stored in `backups/` by default.
 Exit from the tray before replacing the EXE or moving the folder.
 
 Keep `native-data/` to retain settings and events when upgrading.
+
+**Upgrading from 1.1.0:** exit the app completely, including the tray, create a backup and replace the EXE while keeping `native-data` beside it. Version 1.2.0 retains schema 5 and stores time zone and task order as local preferences.
 
 **Upgrading from 1.0.0:** create a backup before replacing the EXE. Version 1.1.0 upgrades the database schema automatically and preserves existing events, completion history and settings. The upgraded database is not readable by 1.0.0. To return to 1.0.0, use the pre-upgrade backup; changes made after upgrading will not be in that backup.
 
@@ -106,6 +110,8 @@ See [verification](docs/verification.md) and [distribution notes](docs/distribut
 Скачайте `Shunxu-Tasks.exe` из Releases, поместите в доступную для записи папку и запустите. Полный текст лицензии, NOTICE и уведомления о сторонних компонентах доступны без интернета в Настройки → Лицензия.
 
 Данные сохраняются в `native-data/`, резервные копии — в `backups/` по умолчанию.
+
+Версия 1.2.0 обновляет прозрачность карточек и окна события, оформление трея и поиска, добавляет сохранение порядка событий перетаскиванием в разделе «Сегодня», автоматический и ручной выбор часового пояса. Незавершённые события «До выполнения» переносятся на новый день без дублирования в календаре.
 
 Версия 1.1.0 добавляет отдельные названия и описания событий, Markdown с таблицами, поиск по описаниям, стеклянные карточки, регулировку приглушения и положения обоев, предупреждение о несохранённых настройках и обновлённые элементы интерфейса.
 

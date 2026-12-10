@@ -69,7 +69,7 @@ jobs:
           cmake --install build --prefix package
           if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
           $exe = Get-Item package/Shunxu-Tasks.exe
-          if ($exe.VersionInfo.ProductVersion -ne '1.2.0-dev') { throw 'Incorrect executable version' }
+          if ($exe.VersionInfo.ProductVersion -ne '1.2.0') { throw 'Incorrect executable version' }
           if (-not (Test-Path package/THIRD_PARTY_NOTICES.txt)) { throw 'Third-party notices missing' }
           $imports = & llvm-objdump -p $exe.FullName
           if ($LASTEXITCODE -ne 0) { throw 'Dependency inspection failed' }
