@@ -154,7 +154,7 @@ void paintPopupGlass(Paint& p,ComPtr<ID2D1Bitmap>& bitmap,const FrostImage& imag
     if(bitmap){
         auto sz=bitmap->GetSize();auto crop=wallpaperCrop(sz.width,sz.height,width,height,visibleWallpaperX(),visibleWallpaperY());
         p.rt->DrawBitmap(bitmap.Get(),r,1,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,crop);
-        p.fill(r,light?D2D1::ColorF(.97f,.97f,.97f,.84f):D2D1::ColorF(.075f,.085f,.095f,.82f));
+        p.fill(r,light?D2D1::ColorF(.98f,.98f,.98f,.40f):D2D1::ColorF(.086f,.086f,.086f,.38f));
     }else{
         ComPtr<ID2D1GradientStopCollection> stops;ComPtr<ID2D1LinearGradientBrush> brush;
         D2D1_GRADIENT_STOP colors[]={{0,color(0x30363c,0xffffff)},{1,color(0x1d2024,0xe6e8e9)}};

@@ -50,7 +50,7 @@ void formLayoutFields(HWND w){
         if(!SetWindowRgn(field,region,TRUE))DeleteObject(region);
         ShowWindow(field,SW_SHOWNA);
     };
-    layout(form.name,76,108);layout(form.description,145,207);
+    layout(form.name,82,108);layout(form.description,145,207);
 }
 void formResize(HWND w){
     RECT r{};GetWindowRect(w,&r);
@@ -102,7 +102,7 @@ void drawFieldScroll(Paint& p,HWND field,float top,float bottom){
     p.fill(s.thumb,muted(),3);
 }
 void moveFieldScroll(HWND w,HWND field,float y){
-    auto s=field==form.name?fieldScroll(field,76,108):fieldScroll(field,145,207);
+    auto s=field==form.name?fieldScroll(field,82,108):fieldScroll(field,145,207);
     if(!s.limit)return;
     float height=s.thumb.bottom-s.thumb.top;
     float pos=std::clamp((y+form.scroll-s.track.top-height/2)/std::max(1.f,s.track.bottom-s.track.top-height),0.f,1.f);
@@ -137,7 +137,7 @@ void drawEditor(HWND w){
     p.fill(D2D1::RectF(16,71,right,113),color(0x202428,0xf4f5f5),5);p.border(D2D1::RectF(16,71,right,113),glassEdge(),5);
     p.text(tr(L"Description (optional)",L"Описание (необязательно)"),D2D1::RectF(16,117,right,139),14,muted());
     p.fill(D2D1::RectF(16,140,right,213),color(0x202428,0xf4f5f5),5);p.border(D2D1::RectF(16,140,right,213),glassEdge(),5);
-    drawFieldScroll(p,form.name,76,108);drawFieldScroll(p,form.description,145,207);
+    drawFieldScroll(p,form.name,82,108);drawFieldScroll(p,form.description,145,207);
     float y=220;
     p.text(tr(L"Date",L"Дата"),D2D1::RectF(16,y,right,y+24),14,muted());y+=27;
     auto label=wide(date_string(form.date));
@@ -224,7 +224,7 @@ LRESULT CALLBACK editorProc(HWND w,UINT message,WPARAM wp,LPARAM lp){
         case WM_LBUTTONDOWN:{
             form.pressed=false;POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(guardedDown(w,pos))return 0;
             float x=pos.x/formScale(),y=pos.y/formScale();
-            if(y>=28)for(HWND field:{form.name,form.description}){auto s=field==form.name?fieldScroll(field,76,108):fieldScroll(field,145,207);if(s.limit&&inside(x,y+form.scroll,s.track)){form.draggingField=field;SetCapture(w);moveFieldScroll(w,field,y);return 0;}}
+            if(y>=28)for(HWND field:{form.name,form.description}){auto s=field==form.name?fieldScroll(field,82,108):fieldScroll(field,145,207);if(s.limit&&inside(x,y+form.scroll,s.track)){form.draggingField=field;SetCapture(w);moveFieldScroll(w,field,y);return 0;}}
             for(auto i=form.actions.rbegin();i!=form.actions.rend();++i)if(inside(x,y,i->rect)){form.pressed=true;form.pressedRect=i->rect;break;}return 0;
         }
         case WM_CAPTURECHANGED:form.draggingField=nullptr;form.pressed=false;return 0;

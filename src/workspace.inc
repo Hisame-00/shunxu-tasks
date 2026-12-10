@@ -5,36 +5,11 @@ auto muted(){return color(0xa7a7a7,0x666666);}
 D2D1_COLOR_F glass(){return light?D2D1::ColorF(250.f/255,250.f/255,250.f/255,.40f):D2D1::ColorF(22.f/255,22.f/255,22.f/255,.38f);}
 D2D1_COLOR_F glassEdge(){return light?D2D1::ColorF(60.f/255,60.f/255,60.f/255,.22f):D2D1::ColorF(235.f/255,235.f/255,235.f/255,.22f);}
 D2D1_COLOR_F glassSelection(){return light?D2D1::ColorF(220.f/255,220.f/255,220.f/255,.58f):D2D1::ColorF(55.f/255,55.f/255,55.f/255,.54f);}
-D2D1_COLOR_F cardTint(bool detailed=false){
-    float shade=visibleShade()/100.f;
-    float a=std::clamp(.79f-shade*.23f+(detailed?.025f:0.f),.56f,.83f);
-    return light?D2D1::ColorF(.97f,.97f,.97f,a):D2D1::ColorF(.075f,.085f,.095f,a);
+void taskGlass(Paint& p,D2D1_RECT_F r,bool =false){
+    p.fill(r,glass(),6);p.border(r,glassEdge(),6);
 }
-void taskGlass(Paint& p,D2D1_RECT_F r,bool detailed=false){
-    p.frostPanel(r,cardTint(detailed),8);p.border(r,glassEdge(),8);
-}
-// Main Today cards: replace the sharp background under the panel with the
-// cached blurred wallpaper, then add a neutral tint and a subtle glass sheen.
 void todayTaskGlass(Paint& p,D2D1_RECT_F r,bool detailed){
-    float shade=visibleShade()/100.f;
-    float base=light?.68f:.64f;
-    float a=std::clamp(base+(detailed?.025f:0.f)+shade*.10f,.60f,.80f);
-    auto tint=light?D2D1::ColorF(.96f,.97f,.98f,a):D2D1::ColorF(.105f,.125f,.15f,a);
-    float oldOpacity=0;
-    if(p.frostBrush){oldOpacity=p.frostBrush->GetOpacity();p.frostBrush->SetOpacity(1);}
-    p.frostPanel(r,tint,10);
-    if(p.frostBrush)p.frostBrush->SetOpacity(oldOpacity);
-    // Specular highlight: slight upper-edge sheen instead of a flat dark overlay.
-    auto edge=light?D2D1::ColorF(1,1,1,.62f):D2D1::ColorF(1,1,1,.23f);
-    p.border(r,edge,10);
-    if(r.bottom-r.top>12){
-        ComPtr<ID2D1GradientStopCollection> stops;
-        ComPtr<ID2D1LinearGradientBrush> sheen;
-        D2D1_GRADIENT_STOP colors[]={{0,D2D1::ColorF(1,1,1,light?.15f:.095f)},{1,D2D1::ColorF(1,1,1,0)}};
-        if(SUCCEEDED(p.rt->CreateGradientStopCollection(colors,2,stops.GetAddressOf()))&&
-           SUCCEEDED(p.rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left,r.top),D2D1::Point2F(r.left,r.bottom)),stops.Get(),sheen.GetAddressOf())))
-            p.rt->FillRoundedRectangle(D2D1::RoundedRect(r,10,10),sheen.Get());
-    }
+    taskGlass(p,r,detailed);
 }
 D2D1_COLOR_F secondary(const View& v){if(v.wallpaperBitmap){auto ink=fg();ink.a=.92f;return ink;}return muted();}
 auto surface(){return color(0x292929,0xeeeeee);}
@@ -226,7 +201,7 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
     v.scrollLimit=std::max(0.f,starts.back()-visible);clamp(v);
     if(visible<=0)return;
     p.rt->PushAxisAlignedClip(D2D1::RectF(l-(cards?8:0),y,w-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
-    if(v.rows.empty()){if(cards&&v.popup)taskGlass(p,D2D1::RectF(l,y,std::min(w-18,l+170),y+34));p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l+(cards&&v.popup?8:0),y,w-20,y+28),15,secondary(v));}
+    if(v.rows.empty()){p.text(tr(L"No events",L"Нет событий"),D2D1::RectF(l,y,w-20,y+28),15,secondary(v));}
     for(std::size_t i=visibleRow(v.rowWrap,v.offset);i<v.rows.size();++i){
         float yy=y+starts[i]-v.offset;if(yy>=bottom)break;
         auto& row=v.rows[i];
@@ -247,7 +222,7 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
             auto begin=v.actions.size();descriptionLayout(row.event.description,textRight-textX,&p,&v,&row,textX,titleTop+layoutHeight(layout.Get())+5,ink);
             for(std::size_t j=begin;j<v.actions.size();++j){v.actions[j].rect.top=std::max(v.actions[j].rect.top,y);v.actions[j].rect.bottom=std::min(v.actions[j].rect.bottom,bottom);}
         }
-        if(!v.popup){float menuRight=cards?std::min(w-18,l+850.f-18):w-18;auto m=D2D1::RectF(menuRight-34,yy+1,menuRight,yy+height-1);if(inside(v.hoverX,v.hoverY,m))p.fill(m,surface(),5);p.text(L"⋯",m,17,muted(),false,true);
+        if(!v.popup){float menuRight=cards?std::min(w-18,l+850.f-18):w-18;auto m=D2D1::RectF(menuRight-31,yy+7,menuRight-5,yy+height-7);if(inside(v.hoverX,v.hoverY,m))p.fill(m,glassSelection(),5);p.text(L"⋯",m,17,muted(),false,true);
             m.top=std::max(m.top,y);m.bottom=std::min(m.bottom,bottom);if(m.bottom>m.top)hit(v,m,[&v,i,m]{rowMenu(v,i,int(m.right*scale(v)),int((m.bottom+28)*scale(v)));});}
         p.wallpaperInk=shadow;
     }
@@ -255,10 +230,7 @@ void drawRows(View& v,Paint& p,float y,float bottom,float height){
 }
 void drawToday(View& v,Paint& p){
     auto z=logical(v);float l=left(v);
-    // Keep the compact tray unchanged. Main Today header stays directly on the wallpaper.
-    bool glassHeader=v.popup&&v.wallpaperBitmap.Get()!=nullptr;
     float oldShadow=p.wallpaperInk;
-    if(glassHeader){taskGlass(p,D2D1::RectF(l-7,7,std::min(z.width-58,l+305),94));p.wallpaperInk=0;}
     if(v.popup)p.text(tr(L"Today",L"Сегодня"),D2D1::RectF(l,10,z.width-18,44),23,fg(),true);
     else p.text(tr(L"Today",L"Сегодня"),D2D1::RectF(l,10,z.width-60,54),32,fg(),true);
     auto completed=std::count_if(v.rows.begin(),v.rows.end(),[](auto& r){return r.done;});
@@ -279,7 +251,7 @@ void drawToday(View& v,Paint& p){
     else p.text(dateLabel(v.date),D2D1::RectF(l,v.rows.empty()?57.f:76.f,z.width-22,v.rows.empty()?86.f:104.f),17,secondary(v));
     if(!v.popup)button(v,p,addRect(v),L"+",[&v]{createEvent(v,today());},true,false,20);
     p.wallpaperInk=oldShadow;
-    drawRows(v,p,v.popup?105.f:(v.rows.empty()?99.f:117.f),contentBottom(v),v.popup?31.f:45.f);
+    drawRows(v,p,v.popup?105.f:(v.rows.empty()?99.f:117.f),contentBottom(v),v.popup?39.f:45.f);
     if(v.popup)button(v,p,D2D1::RectF(z.width-113,z.height-43,z.width-18,z.height-12),tr(L"Open",L"Открыть"),[&v]{DestroyWindow(v.window);showMain();},true);
 }
 void chooseDate(View& v,Date d){stopScroll(v);if(v.selected==d)v.selected.reset();else v.selected=d;v.offset=0;load(v);}
@@ -392,14 +364,15 @@ void drawSearch(View& v,Paint& p){
     if(v.query.empty())return;
     p.text(std::wstring(tr(L"Results: ",L"Результатов: "))+std::to_wstring(v.hits.size())+(v.hits.size()==10000?L"+":L""),D2D1::RectF(l,108,z.width-20,132),14,muted());
     float y=140,bottom=z.height-12,h=53,width=z.width-225-l;
-    auto format=wrapFormat(16,true);measureRows(v.searchWrap,v.hits,width,16,h,true,format.Get());auto& starts=v.searchWrap.starts;
+    auto format=wrapFormat(16,true);measureRows(v.searchWrap,v.hits,std::max(1.f,width-12),16,h,true,format.Get());auto& starts=v.searchWrap.starts;
     v.scrollLimit=std::max(0.f,starts.back()-std::max(0.f,bottom-y));clamp(v);
     p.rt->PushAxisAlignedClip(D2D1::RectF(l,y,z.width-12,bottom),D2D1_ANTIALIAS_MODE_ALIASED);
     for(std::size_t i=visibleRow(v.searchWrap,v.offset);i<v.hits.size();++i){
         float yy=y+starts[i]-v.offset;if(yy>=bottom)break;auto& row=v.hits[i];
-        auto layout=wrapLayout(row.event.name,format.Get(),width);p.wrapped(layout.Get(),l,yy+(25-wrapLine(16))/2,fg());
+        if(v.wallpaperBitmap){auto panel=D2D1::RectF(l,yy+1,z.width-18,y+starts[i+1]-v.offset-3);p.fill(panel,glass(),6);p.border(panel,glassEdge(),6);}
+        auto layout=wrapLayout(row.event.name,format.Get(),std::max(1.f,width-12));p.wrapped(layout.Get(),l+6,yy+(25-wrapLine(16))/2,fg());
         float extra=starts[i+1]-starts[i]-h;
-        p.text(dateLabel(row.date),D2D1::RectF(l,yy+25+extra,z.width-225,yy+48+extra),14,muted());
+        p.text(dateLabel(row.date),D2D1::RectF(l+6,yy+25+extra,z.width-225,yy+48+extra),14,muted());
         auto r=D2D1::RectF(z.width-216,yy+9,z.width-20,yy+40);auto d=row.date;
         if(r.top>=y&&r.bottom<=bottom)button(v,p,r,tr(L"Go to event",L"Перейти к событию"),[&v,d]{navigate(v,Page::calendar);v.mode=Mode::month;{Store db(database);db.preference("calendar.mode","2");}v.anchor=d;v.selected=d;load(v);},true,false,14);
     }
@@ -437,7 +410,7 @@ void drawSettings(View& v,Paint& p){
     button(v,p,D2D1::RectF(chooseX,y,right,y+32),tr(L"Choose image",L"Выбрать изображение"),[&v]{chooseWallpaper(v);},true,false,14);y+=46;
     // Three live sliders with the same Apply/Cancel/Revert semantics.
     auto slider=[&](int index,const wchar_t* label,int value,int saved,int minimum,int maximum){
-        p.text(label,D2D1::RectF(l,y,x-10,y+32),16,fg(),false,false,true);
+        p.text(label,D2D1::RectF(l+20,y,x-10,y+32),16,fg(),false,false,true);
         auto revert=D2D1::RectF(right-88,y,right,y+32);
         auto track=D2D1::RectF(x,y+5,right-140,y+27);
         v.wallpaperTracks[std::size_t(index)]=track;
