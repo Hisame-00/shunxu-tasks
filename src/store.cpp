@@ -116,7 +116,7 @@ std::vector<Store::Version> Store::versions()const{
     Statement q(db_,"SELECT event_id,name,start,repeat,weekdays,description,effective FROM event_versions ORDER BY event_id,effective");
     std::vector<Version> out;while(q.next())out.push_back({read(q),parse_date(q.string(6))});return out;
 }
-std::vector<Store::Window> Store::schedule(Date last)const{
+std::vector<Store::Window> Store::schedule(Date last,std::optional<Date> asOf)const{
     auto all=versions();std::vector<Window> out;
     Date carryStart{};
     for(std::size_t i=0;i<all.size();++i){
@@ -131,6 +131,19 @@ std::vector<Store::Window> Store::schedule(Date last)const{
                 q.integer(1,v.event.id);q.text(2,date_string(carryStart));q.text(3,date_string(end));
                 if(q.next()&&!q.string(0).empty())end=std::min(end,parse_date(q.string(0)));
             }
+        }
+        if(asOf&&v.event.repeat==Repeat::until_done){
+            // A carry-forward episode occupies one date, not a recurring series.
+            // Look beyond the requested range so historical queries cannot resurrect it.
+            auto episodeEnd=make_date(9999,12,31);
+            for(std::size_t j=i+1;j<all.size()&&all[j].event.id==v.event.id;++j)
+                if(all[j].event.repeat!=Repeat::until_done){episodeEnd=all[j].effective-std::chrono::days{1};break;}
+            Statement q(db_,"SELECT MIN(day) FROM completion WHERE event_id=? AND day>=? AND day<=?");
+            q.integer(1,v.event.id);q.text(2,date_string(carryStart));q.text(3,date_string(episodeEnd));
+            auto target=std::max(carryStart,*asOf);
+            if(q.next()&&!q.string(0).empty())target=parse_date(q.string(0));
+            if(target<begin||target>end)continue;
+            begin=end=target;
         }
         if(begin<=end)out.push_back({v.event,begin,end});
     }
@@ -164,13 +177,13 @@ void Store::edit(const Event& e,Date effective){
         exec(db_,"COMMIT");
     }catch(...){sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr);throw;}
 }
-std::vector<std::vector<Occurrence>> Store::range(Date first,Date last,bool descriptions)const{
+std::vector<std::vector<Occurrence>> Store::range(Date first,Date last,bool descriptions,std::optional<Date> asOf)const{
     if(last<first||(last-first).count()>3660)throw std::invalid_argument("Invalid range");
     std::vector<std::vector<Occurrence>> out(static_cast<std::size_t>((last-first).count()+1));
     std::map<Date,std::unordered_set<std::int64_t>> marks;
     Statement m(db_,"SELECT event_id,day FROM completion WHERE day>=? AND day<=?");m.text(1,date_string(first));m.text(2,date_string(last));
     while(m.next())marks[parse_date(m.string(1))].insert(m.number(0));
-    for(auto& w:schedule(last)){
+    for(auto& w:schedule(last,asOf)){
         if(!descriptions)std::string().swap(w.event.description);
         auto begin=std::max(first,w.first);
         for(auto d=begin;d<=w.last;d+=std::chrono::days{1})if(occurs(w.event,d)){
@@ -180,7 +193,7 @@ std::vector<std::vector<Occurrence>> Store::range(Date first,Date last,bool desc
     }
     return out;
 }
-std::vector<Occurrence> Store::day(Date date,bool descriptions)const{return range(date,date,descriptions).front();}
+std::vector<Occurrence> Store::day(Date date,bool descriptions,std::optional<Date> asOf)const{return range(date,date,descriptions,asOf).front();}
 void Store::mark(std::int64_t id,Date date,bool done){
     auto event=current(id,date);if(!event||!occurs(*event,date))throw std::invalid_argument("No occurrence");
     if(event->repeat==Repeat::until_done){

@@ -168,15 +168,15 @@ Date monthStart(Date d){auto x=std::chrono::year_month_day{d};return Date{x.year
 Date shiftMonth(Date d,int n){auto x=std::chrono::year_month_day{monthStart(d)}+std::chrono::months{n};return Date{x};}
 void load(View& v){
     Store db(database);v.date=today();v.rowWrap={};v.gridWrap.clear();v.tableOffsets.clear();
-    if(v.popup||v.page==Page::today){v.rows=db.day(v.date,!v.popup);}
+    if(v.popup||v.page==Page::today){v.rows=db.day(v.date,!v.popup,v.date);}
     else if(v.page!=Page::calendar){std::vector<Occurrence>().swap(v.rows);}
     if(!v.popup&&v.page==Page::calendar){
         auto first=v.anchor,last=v.anchor;
         if(v.mode==Mode::week){first=weekStart(first);last=first+std::chrono::days{6};}
         if(v.mode==Mode::month){first=weekStart(monthStart(v.anchor));last=weekStart(shiftMonth(v.anchor,1)-std::chrono::days{1})+std::chrono::days{6};}
         if(v.mode==Mode::year){auto y=std::chrono::year_month_day{v.anchor}.year();first=Date{y/1/1};last=Date{y/12/31};}
-        v.first=first;v.calendar=db.range(first,last,false);
-        v.rows=v.selected?db.day(*v.selected):std::vector<Occurrence>{};
+        v.first=first;v.calendar=db.range(first,last,false,v.date);
+        v.rows=v.selected?db.day(*v.selected,true,v.date):std::vector<Occurrence>{};
     }
     if(v.window)InvalidateRect(v.window,nullptr,FALSE);
 }

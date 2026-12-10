@@ -50,7 +50,7 @@ void search(View& v){
     stopScroll(v);v.hits.clear();v.searchWrap={};v.offset=0;
     if(v.query.find_first_not_of(L" \t\r\n")!=std::wstring::npos){
         Store db(database);auto end=today()+std::chrono::days{365};
-        for(auto& window:db.schedule(end)){
+        for(auto& window:db.schedule(end,today())){
             if(!contains(wide(window.event.name),v.query)&&!contains(wide(window.event.description),v.query))continue;
             std::string().swap(window.event.description);
             for(auto d=window.first;d<=window.last;d+=std::chrono::days{1}){
