@@ -66,13 +66,13 @@ void search(View& v){
 bool settingsDirty(const View& v){
     return !v.popup&&v.page==Page::settings&&(
         v.draftAuto!=autostart||v.draftTray!=closeToTray||v.draftLight!=light||v.draftRu!=ru||
-        v.draftWeek!=firstWeekday||v.draftDarkShade!=darkShade||v.draftLightShade!=lightShade||
+        v.draftTimeZone!=timeZoneKey||v.draftWeek!=firstWeekday||v.draftDarkShade!=darkShade||v.draftLightShade!=lightShade||
         v.draftWallpaperX!=wallpaperX||v.draftWallpaperY!=wallpaperY||
         v.draftWallpaper!=wallpaperPresent||(v.wallpaperChanged&&v.draftWallpaper));
 }
 void resetSettingsDraft(View& v){
     bool changed=v.wallpaperChanged;
-    v.draftAuto=autostart;v.draftTray=closeToTray;v.draftLight=light;v.draftRu=ru;v.draftWeek=firstWeekday;
+    v.draftAuto=autostart;v.draftTray=closeToTray;v.draftLight=light;v.draftRu=ru;v.draftWeek=firstWeekday;v.draftTimeZone=timeZoneKey;
     v.draftDarkShade=darkShade;v.draftLightShade=lightShade;v.draftWallpaperX=wallpaperX;v.draftWallpaperY=wallpaperY;v.draftWallpaper=wallpaperPresent;
     v.wallpaperChanged=false;std::vector<unsigned char>().swap(v.newWallpaper);v.expanded=-1;
     if(changed)invalidateWallpapers();else repaintWallpaper();
@@ -84,7 +84,7 @@ void applySettings(View& v){
     db.preference("wallpaperShadeDark",std::to_string(v.draftDarkShade));db.preference("wallpaperShadeLight",std::to_string(v.draftLightShade));darkShade=v.draftDarkShade;lightShade=v.draftLightShade;
     db.preference("wallpaperX",std::to_string(v.draftWallpaperX));db.preference("wallpaperY",std::to_string(v.draftWallpaperY));
     wallpaperX=v.draftWallpaperX;wallpaperY=v.draftWallpaperY;
-    db.preference("theme",v.draftLight?"LIGHT":"DARK");db.preference("language",v.draftRu?"ru":"en");db.preference("closeToTray",v.draftTray?"true":"false");db.preference("firstWeekday",std::to_string(v.draftWeek));
+    db.preference("theme",v.draftLight?"LIGHT":"DARK");db.preference("language",v.draftRu?"ru":"en");db.preference("closeToTray",v.draftTray?"true":"false");db.preference("firstWeekday",std::to_string(v.draftWeek));db.preference("timeZone",utf8(v.draftTimeZone));timeZoneKey=v.draftTimeZone;
     if(v.wallpaperChanged||light!=v.draftLight)invalidateWallpapers();light=v.draftLight;ru=v.draftRu;closeToTray=v.draftTray;firstWeekday=v.draftWeek;
     applyWindowBrand(v.window);if(trayView.window)applyWindowBrand(trayView.window);
     resetSettingsDraft(v);refresh();
@@ -401,6 +401,10 @@ void drawSettings(View& v,Paint& p){
     choice(1,tr(L"Language / Язык",L"Язык / Language"),{L"English",L"Русский"},v.draftRu?1:0,[&v](int i){v.draftRu=i!=0;});
     std::vector<std::wstring> days;const wchar_t* enDays[]={L"Monday",L"Tuesday",L"Wednesday",L"Thursday",L"Friday",L"Saturday",L"Sunday"};const wchar_t* ruDays[]={L"понедельник",L"вторник",L"среда",L"четверг",L"пятница",L"суббота",L"воскресенье"};for(int i=0;i<7;++i)days.push_back((ru?ruDays:enDays)[i]);
     choice(2,tr(L"First weekday",L"Первый день недели"),days,v.draftWeek,[&v](int i){v.draftWeek=i;});
+    std::vector<std::wstring> zoneLabels{tr(L"Automatic (system)",L"Автоматически (система)")};
+    int zoneIndex=0;
+    for(auto& zone:timeZones){zoneLabels.emplace_back(zone.TimeZoneKeyName);if(v.draftTimeZone==zone.TimeZoneKeyName)zoneIndex=int(zoneLabels.size())-1;}
+    choice(3,tr(L"Time zone",L"Часовой пояс"),zoneLabels,zoneIndex,[&v](int i){v.draftTimeZone=i?std::wstring(timeZones[std::size_t(i-1)].TimeZoneKeyName):std::wstring{};});
     float chooseWidth=ru?184.f:156.f,removeWidth=78.f;
     float chooseX=right-chooseWidth,removeX=chooseX-8-removeWidth;
     float statusLeft=std::max(l+205,removeX-165);

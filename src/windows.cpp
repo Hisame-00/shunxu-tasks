@@ -109,9 +109,16 @@ struct View {
     std::vector<unsigned char> newWallpaper;
     float gridOffset{},gridLimit{},detailTop{},scrollLimit{};
     std::wstring query;
+    std::wstring draftTimeZone;
     bool draftLight{},draftRu{},draftTray{true};int draftWeek{},expanded{-1};
 };
 View mainView{},trayView{};
+std::wstring timeZoneKey;
+std::vector<DYNAMIC_TIME_ZONE_INFORMATION> timeZones;
+void loadTimeZones(){
+    timeZones.clear();
+    for(DWORD i=0;;++i){DYNAMIC_TIME_ZONE_INFORMATION zone{};if(EnumDynamicTimeZoneInformation(i,&zone)!=ERROR_SUCCESS)break;timeZones.push_back(zone);}
+}
 std::wstring wide(const std::string& value){
     if(value.empty())return {};
     int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),int(value.size()),nullptr,0);
@@ -128,7 +135,10 @@ std::string utf8(const std::wstring& value){
 }
 const wchar_t* tr(const wchar_t* en,const wchar_t* russian){return ru?russian:en;}
 void require(HRESULT hr){if(FAILED(hr))throw std::runtime_error("Windows graphics operation failed");}
-Date today(){SYSTEMTIME time{};GetLocalTime(&time);return make_date(time.wYear,time.wMonth,time.wDay);}
+Date today(){SYSTEMTIME time{};GetLocalTime(&time);
+    if(!timeZoneKey.empty())for(auto& zone:timeZones)if(timeZoneKey==zone.TimeZoneKeyName){SYSTEMTIME utc{},local{};GetSystemTime(&utc);if(SystemTimeToTzSpecificLocalTimeEx(&zone,&utc,&local))time=local;break;}
+    return make_date(time.wYear,time.wMonth,time.wDay);
+}
 std::wstring dateLabel(Date date){
     auto d=std::chrono::year_month_day{date};SYSTEMTIME s{};
     s.wYear=WORD(int(d.year()));s.wMonth=WORD(unsigned(d.month()));s.wDay=WORD(unsigned(d.day()));

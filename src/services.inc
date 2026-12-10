@@ -205,7 +205,7 @@ void openBackups(View& v){
     auto folder=home/L"backups";std::filesystem::create_directories(folder);ShellExecuteW(v.window,L"open",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
 }
 void readSettings(){
-    Store db(database);ru=db.preference("language")=="ru";light=db.preference("theme")=="LIGHT";closeToTray=db.preference("closeToTray")!="false";
+    Store db(database);loadTimeZones();timeZoneKey=wide(db.preference("timeZone").value_or(""));ru=db.preference("language")=="ru";light=db.preference("theme")=="LIGHT";closeToTray=db.preference("closeToTray")!="false";
     autostart=db.preference("autostart")=="true";wallpaperPresent=db.hasWallpaper();firstWeekday=0;
     auto shade=[&](const char* key,int fallback){try{auto value=db.preference(key);return value?std::clamp(std::stoi(*value),0,100):fallback;}catch(...){return fallback;}};
     darkShade=shade("wallpaperShadeDark",30);lightShade=shade("wallpaperShadeLight",25);
@@ -217,7 +217,7 @@ void readSettings(){
 }
 void resetPreferences(){
     Store db(database);db.preference("theme","DARK");db.preference("language","en");db.preference("closeToTray","true");
-    db.preference("firstWeekday","0");db.preference("autostart","false");db.preference("wallpaperFolder","");db.preference("wallpaperShadeDark","30");db.preference("wallpaperShadeLight","25");db.preference("wallpaperX","0");db.preference("wallpaperY","0");db.wallpaper({});
+    db.preference("timeZone","");db.preference("firstWeekday","0");db.preference("autostart","false");db.preference("wallpaperFolder","");db.preference("wallpaperShadeDark","30");db.preference("wallpaperShadeLight","25");db.preference("wallpaperX","0");db.preference("wallpaperY","0");db.wallpaper({});
 }
 void applyWindowBrand(HWND w);
 void restoreBackup(View& v){
