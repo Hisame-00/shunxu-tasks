@@ -1326,7 +1326,7 @@ int uiSmoke(const std::filesystem::path &directory) {
           {0, name, d, Repeat::daily, 0,
            i == 0 ? "**Description needle**\n| A | B |\n|---|---|\n| 1 | 2 |"
                   : "",
-           static_cast<EventIcon>(i % 12)});
+           static_cast<EventIcon>(i % eventIconCount)});
       if (i == 0) {
         first = id;
         db.mark(id, d, true);
@@ -1499,6 +1499,26 @@ int uiSmoke(const std::filesystem::path &directory) {
     checkUi(form.icon == EventIcon::none, "Icon clearing");
     chooseAt(220, 325);
     checkUi(form.icon == EventIcon::books, "Books icon selection");
+    for(int i=12;i<eventIconCount;++i){
+      chooseAt(16+(i%6)*(350.f/6)+25,393);
+      checkUi(form.icon==static_cast<EventIcon>(i),"New icon selection");
+    }
+    auto doubleClickDate=[&]{
+      auto r=form.dateRect;
+      SendMessageW(editor,WM_LBUTTONDBLCLK,0,MAKELPARAM(int((r.left+15)*formScale()),int((r.top+15)*formScale())));
+      checkUi(form.manualDateActive&&form.manualDate.empty(),"Double-click clears date");
+    };
+    doubleClickDate();
+    formSave(editor);
+    checkUi(editor!=nullptr&&!form.error.empty(),"Empty date cannot be saved");
+    UpdateWindow(editor);
+    doubleClickDate();
+    for(wchar_t ch:std::wstring(L"29/02\\2028"))SendMessageW(editor,WM_CHAR,ch,0);
+    checkUi(form.manualDate==L"29.02.2028","Date separator normalization");
+    doubleClickDate();
+    auto iso=wide(date_string(d));
+    for(wchar_t ch:iso.substr(8,2)+iso.substr(5,2)+iso.substr(0,4))SendMessageW(editor,WM_CHAR,ch,0);
+    checkUi(parse_display_date(utf8(form.manualDate))==d,"Date digit entry");
     form.panel = 1;
     form.browse = monthStart(d);
     formResize(editor);
@@ -1542,14 +1562,14 @@ int uiSmoke(const std::filesystem::path &directory) {
       auto item = std::find_if(all.begin(), all.end(), [](auto &e) {
         return e.name == "Temporary icon check";
       });
-      checkUi(item != all.end() && item->icon == EventIcon::books &&
+      checkUi(item != all.end() && item->icon == EventIcon::flag &&
                   item->repeat == Repeat::until_done,
               "Editor saves icon and recurrence");
       created = *item;
       createdId = item->id;
     }
     createEvent(mainView, d, created);
-    checkUi(editor && form.icon == EventIcon::books, "Editor loads saved icon");
+    checkUi(editor && form.icon == EventIcon::flag, "Editor loads saved icon");
     DestroyWindow(editor);
     {
       Store db(database);
@@ -1633,7 +1653,7 @@ int uiSmoke(const std::filesystem::path &directory) {
   std::ofstream out(directory / L"ui-result.txt");
   out << "UI smoke passed: five themes, Today, three calendar modes, search, "
          "settings, editor, icon selection and persistence, default "
-         "carry-forward, date grid, weekly repeat, wrapped event titles, "
+         "carry-forward, date grid, empty date editing, normalized separators, six new icons, weekly repeat, wrapped event titles, "
          "theme-independent application icon, explicit taskbar metadata, "
          "main window reopening, settings save and reset, and graphics "
          "release.\n";

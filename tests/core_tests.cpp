@@ -62,11 +62,33 @@ UPDATE events SET icon=1;
 UPDATE event_versions SET icon=1;
 PRAGMA user_version=6;
 )sql",nullptr,nullptr,nullptr);
+    if(rc==SQLITE_OK&&schema>=8)rc=sqlite3_exec(db,R"sql(
+PRAGMA foreign_keys=OFF;
+BEGIN;
+DROP TABLE wallpaper;
+DELETE FROM preferences WHERE key LIKE 'wallpaper%';
+CREATE TABLE events_new(id INTEGER PRIMARY KEY,name TEXT NOT NULL,start TEXT NOT NULL,repeat INTEGER NOT NULL CHECK(repeat BETWEEN 0 AND 5),weekdays INTEGER NOT NULL CHECK(weekdays BETWEEN 0 AND 127),description TEXT NOT NULL DEFAULT '',icon INTEGER NOT NULL DEFAULT 0 CHECK(icon BETWEEN 0 AND 11));
+INSERT INTO events_new SELECT * FROM events;
+CREATE TABLE versions_new(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,effective TEXT NOT NULL,name TEXT NOT NULL,start TEXT NOT NULL,repeat INTEGER NOT NULL,weekdays INTEGER NOT NULL,description TEXT NOT NULL DEFAULT '',icon INTEGER NOT NULL DEFAULT 0 CHECK(icon BETWEEN 0 AND 11),PRIMARY KEY(event_id,effective));
+INSERT INTO versions_new SELECT * FROM event_versions;
+DROP TABLE event_versions;
+DROP TABLE events;
+ALTER TABLE events_new RENAME TO events;
+ALTER TABLE versions_new RENAME TO event_versions;
+UPDATE events SET repeat=1,icon=11;
+UPDATE event_versions SET repeat=1;
+INSERT INTO event_versions VALUES(7,'2026-12-07','Original','2026-12-06',1,0,'Old description',11);
+INSERT INTO preferences VALUES('calendar.mode','0'),('theme','SLATE');
+PRAGMA user_version=8;
+COMMIT;
+PRAGMA foreign_keys=ON;
+)sql",nullptr,nullptr,nullptr);
     if(db)sqlite3_close(db);
     require(rc==SQLITE_OK,"create legacy fixture");
 }
 int main(){
     if(parse_display_date("29.02.2028")!=make_date(2028,2,29))return 1;
+    if(parse_display_date("29/02/2028")!=make_date(2028,2,29)||parse_display_date("29\\02.2028")!=make_date(2028,2,29))return 1;
     bool invalidDate=false;try{parse_display_date("31.02.2027");}catch(const std::invalid_argument&){invalidDate=true;}
     if(!invalidDate)return 1;
 
@@ -227,7 +249,7 @@ int main(){
             changed.icon=static_cast<EventIcon>(99);bool rejected=false;
             try{db.edit(changed,d+days{2});}catch(const std::invalid_argument&){rejected=true;}
             require(rejected&&db.current(iconId,d+days{2})->icon==EventIcon::none,"invalid icon rejected");
-            for(int icon=7;icon<=11;++icon){auto id=db.add({0,"New icon",d,Repeat::once,0,"",static_cast<EventIcon>(icon)});require(int(db.current(id,d)->icon)==icon,"new icon round trip");db.erase(id);}
+            for(int icon=7;icon<eventIconCount;++icon){auto id=db.add({0,"New icon",d,Repeat::once,0,"",static_cast<EventIcon>(icon)});require(int(db.current(id,d)->icon)==icon,"new icon round trip");db.erase(id);}
             db.restore(iconBackup);require(db.current(iconId,d+days{2})->icon==EventIcon::books,"icon backup round trip");
         }
         {Store db(old5);require(db.current(iconId,d+days{2})->icon==EventIcon::books,"icon persists after reopening");}
@@ -241,8 +263,37 @@ int main(){
         }
         {sqlite3* raw=nullptr;auto name=old6.u8string();require(sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()),&raw,SQLITE_OPEN_READONLY,nullptr)==SQLITE_OK,"open migrated schema");
             sqlite3_stmt* q=nullptr;int rc=sqlite3_prepare_v2(raw,"SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM sqlite_master WHERE name='wallpaper')",-1,&q,nullptr);
-            bool valid=rc==SQLITE_OK&&sqlite3_step(q)==SQLITE_ROW&&sqlite3_column_int(q,0)==8&&sqlite3_column_int(q,1)==0;
-            sqlite3_finalize(q);sqlite3_close(raw);require(valid,"schema 8 has no wallpaper table");}
+            bool valid=rc==SQLITE_OK&&sqlite3_step(q)==SQLITE_ROW&&sqlite3_column_int(q,0)==9&&sqlite3_column_int(q,1)==0;
+            sqlite3_finalize(q);sqlite3_close(raw);require(valid,"schema 9 has no wallpaper table");}
+        auto old8=path;old8+=".v8";auto old8Backup=path;old8Backup+=".oldv8backup";auto newBackup=path;newBackup+=".v9backup";
+        legacyFixture(old8,8);legacyFixture(old8Backup,8);
+        std::vector<std::int64_t> added;
+        auto checkLegacy8=[&](Store& db){
+            require(db.current(7,d)->icon==EventIcon::cake&&db.current(7,d+days{1})->icon==EventIcon::programming,"v8 historical icons preserved");
+            require(db.day(d).front().done&&db.current(7,d)->description=="Old description","v8 completion and description preserved");
+            require(db.preference("calendar.mode")=="0"&&db.preference("theme")=="SLATE"&&db.preference("language")=="ru","v8 preferences unchanged");
+        };
+        {
+            Store db(old8);checkLegacy8(db);
+            db.restore(old8Backup);checkLegacy8(db);
+            for(int i=12;i<eventIconCount;++i)
+                added.push_back(db.add({0,"New icon",d,Repeat::daily,0,"",static_cast<EventIcon>(i)}));
+            auto changed=*db.current(added.front(),d);changed.icon=EventIcon::flag;
+            db.edit(changed,d+days{1});
+            db.backup(newBackup);
+            db.restore(old8Backup);checkLegacy8(db);
+            db.restore(newBackup);checkLegacy8(db);
+            bool rejected=false;changed.icon=static_cast<EventIcon>(eventIconCount);
+            try{db.edit(changed,d+days{2});}catch(const std::invalid_argument&){rejected=true;}
+            require(rejected,"first invalid icon rejected");
+        }
+        {
+            Store db(old8);checkLegacy8(db);
+            for(std::size_t i=0;i<added.size();++i)
+                require(static_cast<int>(db.current(added[i],d)->icon)==12+static_cast<int>(i),"new icons persist after backup and reopen");
+            require(db.current(added.front(),d+days{1})->icon==EventIcon::flag,"new versioned icon persists");
+        }
+        std::filesystem::remove(old8);std::filesystem::remove(old8Backup);std::filesystem::remove(newBackup);
         std::filesystem::remove(old6);std::filesystem::remove(old6Backup);
         std::filesystem::remove(old5);std::filesystem::remove(old5Backup);std::filesystem::remove(iconBackup);
         std::filesystem::remove(old4);std::filesystem::remove(old4Backup);std::filesystem::remove(descBackup);

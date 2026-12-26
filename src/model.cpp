@@ -20,7 +20,8 @@ Date parse_date(const std::string& s) {
     return make_date(std::stoi(s.substr(0,4)),unsigned(std::stoi(s.substr(5,2))),unsigned(std::stoi(s.substr(8,2))));
 }
 Date parse_display_date(const std::string& s){
-    if(s.size()!=10||s[2]!='.'||s[5]!='.')throw std::invalid_argument("Expected DD.MM.YYYY");
+    auto separator=[](char c){return c=='.'||c=='/'||c=='\\';};
+    if(s.size()!=10||!separator(s[2])||!separator(s[5]))throw std::invalid_argument("Expected DD.MM.YYYY");
     return parse_date(s.substr(6,4)+"-"+s.substr(3,2)+"-"+s.substr(0,2));
 }
 unsigned weekday_bit(Date date){return 1u<<(weekday{date}.iso_encoding()-1);}
@@ -38,7 +39,7 @@ bool occurs(const Event& e,Date date){
 }
 void validate(const Event& e){
     if(e.name.empty()||e.name.find_first_not_of(" \t\r\n")==std::string::npos||e.name.find('\0')!=std::string::npos)throw std::invalid_argument("Invalid name");
-    if(static_cast<int>(e.icon)<0||static_cast<int>(e.icon)>static_cast<int>(EventIcon::programming))throw std::invalid_argument("Invalid event icon");
+    if(static_cast<int>(e.icon)<0||static_cast<int>(e.icon)>=eventIconCount)throw std::invalid_argument("Invalid event icon");
     if(e.description.find('\0')!=std::string::npos)throw std::invalid_argument("Invalid description");
     if(!year_month_day{e.start}.ok()||int(year_month_day{e.start}.year())<1||int(year_month_day{e.start}.year())>9999)throw std::invalid_argument("Invalid date");
     if(static_cast<int>(e.repeat)<0||static_cast<int>(e.repeat)>5)throw std::invalid_argument("Invalid recurrence");

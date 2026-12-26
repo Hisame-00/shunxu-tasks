@@ -8,7 +8,7 @@
 
 Minimalist, portable, offline task organizer for Windows.
 
-**Version 2.0.0** · English and Russian · Five color themes
+**Version 2.1.0** · English and Russian · Five color themes
 
 No accounts, telemetry, cloud services or installation.
 
@@ -20,7 +20,7 @@ No accounts, telemetry, cloud services or installation.
 - Drag tasks up or down in Today; their saved order is shared with the calendar and search.
 - Automatic system time zone or a fixed UTC offset (including fractional offsets); system mode follows local daylight-saving rules.
 - Independent completion for each date; historical versions preserved when editing.
-- Separate event titles and optional descriptions, with multiline editing and no application-defined character limit. Eleven optional accent-colored event icons.
+- Separate event titles and optional descriptions, with multiline editing and no application-defined character limit. Seventeen optional accent-colored event icons. Double-click a date to enter it manually using dots, slashes or backslashes.
 - Native Markdown formatting: headings, emphasis, strikethrough, lists, inline code and pipe tables.
 - Search across event titles and descriptions, with one result per event and the nearest upcoming occurrence.
 - Solid theme-aware task cards, dialogs and scrollbars.
@@ -87,7 +87,7 @@ The taskbar identity is stable across executable updates in the same data direct
 
 Минималистичный портативный органайзер задач для Windows.
 
-**Версия 2.0.0** · Русский и английский языки · Пять цветовых тем
+**Версия 2.1.0** · Русский и английский языки · Пять цветовых тем
 
 Без регистрации, телеметрии, облачных сервисов и установки.
 
@@ -99,7 +99,7 @@ The taskbar identity is stable across executable updates in the same data direct
 - Изменение порядка задач перетаскиванием с сохранением порядка в календаре и поиске.
 - Автоматический часовой пояс с учётом сезонного времени или фиксированное смещение UTC.
 - Независимые отметки выполнения по датам и история изменений.
-- Отдельные названия и необязательные описания событий, многострочное редактирование без заданного приложением ограничения длины, 11 значков.
+- Отдельные названия и необязательные описания событий, многострочное редактирование без заданного приложением ограничения длины, 17 значков. Двойной щелчок по дате очищает поле для ручного ввода; допустимы точки, прямые и обратные косые черты.
 - Markdown: заголовки, выделение, зачёркивание, списки, встроенный код и таблицы.
 - Поиск по названиям и описаниям с ближайшим предстоящим событием.
 - Карточки, диалоги и полосы прокрутки в цветах выбранной темы.

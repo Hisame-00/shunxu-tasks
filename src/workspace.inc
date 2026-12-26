@@ -116,6 +116,34 @@ void drawEventIcon(Paint &p, EventIcon icon, float x, float y, float size,
   case EventIcon::important: line(8,2,8,10);line(8,13,8,14);break;
   case EventIcon::cleaning: line(13,1,7,9);line(7,9,3,7);line(3,7,1,12);line(1,12,7,15);line(7,15,10,10);line(10,10,7,9);line(3,10,8,13);break;
   case EventIcon::programming: line(5,5,1,8);line(1,8,5,11);line(11,5,15,8);line(15,8,11,11);line(9,4,7,12);break;
+  case EventIcon::plane:
+    line(8,1,8,14);line(8,5,1,10);line(1,10,1,12);line(1,12,8,10);
+    line(8,5,15,10);line(15,10,15,12);line(15,12,8,10);
+    line(5,15,8,13);line(8,13,11,15);break;
+  case EventIcon::wrench:
+    line(11,1,8,2);line(8,2,7,5);line(7,5,8,7);
+    line(8,7,1,13);line(1,13,3,15);line(3,15,10,8);
+    line(10,8,13,8);line(13,8,15,5);line(15,5,15,3);
+    line(15,3,12,6);line(12,6,10,4);line(10,4,11,1);break;
+  case EventIcon::pulse:
+    line(1,8,4,8);line(4,8,6,3);line(6,3,9,13);
+    line(9,13,11,6);line(11,6,13,8);line(13,8,15,8);break;
+  case EventIcon::piggy_bank:
+    line(2,7,5,5);line(5,5,6,2);line(6,2,9,4);
+    line(9,4,12,5);line(12,5,14,7);line(14,7,15,7);
+    line(15,7,15,11);line(15,11,13,11);line(13,11,12,14);
+    line(12,14,10,14);line(10,14,10,12);line(10,12,6,12);
+    line(6,12,6,14);line(6,14,4,14);line(4,14,3,11);
+    line(3,11,2,9);line(2,9,1,9);line(1,9,1,7);line(1,7,2,7);
+    line(7,6,10,6);line(12,8,12.3f,8);break;
+  case EventIcon::calendar:
+    rect(1.5f,3,14.5f,14.5f,1);line(5,1,5,5);line(11,1,11,5);
+    line(1.5f,6,14.5f,6);line(4,9,5,9);line(8,9,9,9);line(11,9,12,9);
+    line(4,12,5,12);rect(7,10.5f,10,13.5f,.5f);line(11,12,12,12);break;
+  case EventIcon::flag:
+    line(3,1,3,15);line(3,2,8,2);line(8,2,10,4);
+    line(10,4,15,4);line(15,4,13,7);line(13,7,15,10);
+    line(15,10,10,10);line(10,10,8,8);line(8,8,3,8);break;
   case EventIcon::star: {
     constexpr float points[][2] = {
         {8, 1},     {10, 5.7f}, {15, 6.1f},   {11.2f, 9.5f}, {12.3f, 15},
@@ -796,13 +824,14 @@ void drawCalendar(View &v, Paint &p) {
     auto day = unsigned(std::chrono::year_month_day{date}.day());
     auto ink = v.selected==date?D2D1::ColorF(palette().background):fg();
     ink.a = opacity;
-    p.text(std::to_wstring(day),
-           r, 15, ink, false, true);
     auto count =
         v.calendarCounts[static_cast<std::size_t>((date - v.first).count())];
+    auto numberRect = r;
+    numberRect.bottom-=9;
+    p.text(std::to_wstring(day), numberRect, 15, ink, false, true);
     if (count){
       p.brush->SetColor(v.selected==date?ink:accent());
-      p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((r.left+r.right)/2,(r.top+r.bottom)/2+12),1.6f,1.6f),p.brush.Get());
+      p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((r.left+r.right)/2,r.bottom-5),1.6f,1.6f),p.brush.Get());
     }
     if(int(std::chrono::year_month_day{date}.year())<1||int(std::chrono::year_month_day{date}.year())>9999)return;
     auto q = r;
@@ -859,8 +888,13 @@ void drawCalendar(View &v, Paint &p) {
         auto idx = std::size_t((d - v.first).count());
         bool active =
             idx < v.calendarCounts.size() && v.calendarCounts[idx] != 0;
-        p.text(std::to_wstring(j + 1), r, 11, active ? fg() : muted(), false, true);
-        if(active)p.text(L"•",D2D1::RectF(r.left,r.top+14,r.right,r.bottom+4),9,accent(),false,true);
+        auto numberRect=r;
+        numberRect.bottom-=6;
+        p.text(std::to_wstring(j + 1), numberRect, 11, active ? fg() : muted(), false, true);
+        if(active){
+          p.brush->SetColor(accent());
+          p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((r.left+r.right)/2,r.bottom-3.5f),1.4f,1.4f),p.brush.Get());
+        }
         r.top = std::max(r.top, gridTop);
         r.bottom = std::min(r.bottom, gridBottom);
         if (r.bottom > r.top) {
@@ -1150,7 +1184,7 @@ void drawSettings(View &v, Paint &p) {
   scrollbar(v, p, 65, z.height - 55, z.height - 120 + v.scrollLimit, v.offset);
   auto about = fg();
   about.a = .45f;
-  p.text(L"Shunxu-Tasks · 2.0.0",
+  p.text(L"Shunxu-Tasks · 2.1.0",
          D2D1::RectF(l, z.height - 23, l+220, z.height - 9), 12, about);
   button(v,p,D2D1::RectF(l,z.height-51,l+125,z.height-27),tr(L"License",L"Лицензия"),[&v]{showLicense(v.window);},true,false,14);
 }

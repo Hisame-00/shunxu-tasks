@@ -16,7 +16,8 @@ struct EditorState {
   bool pressed{};
   D2D1_RECT_F pressedRect{};
   std::wstring error, manualDate;
-  int dateDigit{};
+  bool manualDateActive{};
+  std::size_t dateCursor{};
   D2D1_RECT_F dateRect{};
 };
 EditorState form;
@@ -28,7 +29,7 @@ constexpr std::array<Repeat, 5> repeatChoices{Repeat::until_done, Repeat::daily,
 float descriptionShift() { return 0.f; }
 
 float formHeight() {
-  float h = 433 + (form.repeat == Repeat::weekly ? 42.f : 0.f) +
+  float h = 467 + (form.repeat == Repeat::weekly ? 42.f : 0.f) +
             (form.error.empty() ? 0.f : 30.f);
   if (form.panel == 1)
     h += 260;
@@ -113,7 +114,7 @@ void formResize(HWND w) {
   InvalidateRect(w, nullptr, FALSE);
 }
 void formSave(HWND w) {
-  if(!form.manualDate.empty()){
+  if(form.manualDateActive){
     try{form.date=parse_display_date(utf8(form.manualDate));}
     catch(...){form.error=tr(L"Invalid date (DD.MM.YYYY).",L"Некорректная дата (ДД.ММ.ГГГГ).");formResize(w);return;}
   }
@@ -301,28 +302,28 @@ void drawEditor(HWND w) {
   float mid=(16+right)/2;
   auto dateButton = D2D1::RectF(16, y, mid-4, y + 32);
   form.dateRect=dateButton; form.dateRect.top-=form.scroll;form.dateRect.bottom-=form.scroll;
-  if(!form.manualDate.empty())label=form.manualDate;
+  if(form.manualDateActive)label=form.manualDate;
   control(
       dateButton, label,
       [w] {
         form.panel = form.panel == 1 ? 0 : 1;
-        if(!form.manualDate.empty()){
+        if(form.manualDateActive){
           try{form.date=parse_display_date(utf8(form.manualDate));}
-          catch(...){form.panel=0;form.error=tr(L"Invalid date (DD.MM.YYYY).",L"Некорректная дата (ДД.ММ.ГГГГ).");formResize(w);return;}
+          catch(const std::invalid_argument&){} // Keep invalid draft until a date is chosen.
+          SetFocus(w);
         }
-        form.manualDate.clear(); form.error.clear();
+        form.error.clear();
         form.browse = monthStart(form.date);
         formResize(w);
       },
       true, false, false);
   float cx = mid - 21, cy = y + 16;
   chevron(p,cx,cy,form.panel==1,muted());
-  if(!form.manualDate.empty()){
+  if(form.manualDateActive){
     bool ok=true;try{parse_display_date(utf8(form.manualDate));}catch(...){ok=false;}
-    p.border(dateButton,ok?accent():D2D1::ColorF(0xd65c5c),5,1.5f);
-    constexpr int digitPositions[]={0,1,3,4,6,7,8,9,10};
+    p.border(dateButton,(ok||form.manualDate.empty())?accent():D2D1::ColorF(0xd65c5c),5,1.5f);
     if(GetFocus()==w){
-      float cursor=dateButton.left+9+p.textWidth(form.manualDate.substr(0,digitPositions[form.dateDigit]),16);
+      float cursor=dateButton.left+9+p.textWidth(form.manualDate.substr(0,form.dateCursor),16);
       p.line(cursor,y+7,cursor,y+25,accent(),1.3f);
     }
   }
@@ -377,7 +378,7 @@ void drawEditor(HWND w) {
       p.text(std::to_wstring(unsigned(std::chrono::year_month_day{d}.day())), r,
              15, current ? fg() : muted(), false, true);
       hit(r, [w, d] {
-        form.date = d; form.manualDate.clear(); form.error.clear();
+        form.date = d; form.manualDateActive=false; form.manualDate.clear(); form.error.clear();
         form.panel = 0;
         if (form.repeat != Repeat::weekly)
           form.weekdays = weekday_bit(d);
@@ -424,7 +425,7 @@ void drawEditor(HWND w) {
   }
   p.text(tr(L"Symbol",L"Символ"),D2D1::RectF(16,y,right,y+24),14,muted());y+=27;
   float step=(right-16)/6;
-  for(int i=0;i<12;++i){
+  for(int i=0;i<eventIconCount;++i){
     auto icon=static_cast<EventIcon>(i);float xx=16+(i%6)*step, yy=y+(i/6)*34;
     auto r=D2D1::RectF(xx,yy,xx+step-4,yy+30);
     p.fill(r,form.icon==icon?selectedColor():inside(form.hoverX,form.hoverY+form.scroll,r)?hoverColor():surface(),5);
@@ -434,7 +435,7 @@ void drawEditor(HWND w) {
     else drawEventIcon(p,icon,x,yy+7,16,accent());
     hit(r,[w,icon]{form.icon=icon;InvalidateRect(w,nullptr,FALSE);});
   }
-  y+=76;
+  y+=110;
   if (!form.error.empty()) {
     p.text(form.error, D2D1::RectF(16, y, right, y + 25), 13, fg());
     y += 30;
@@ -573,9 +574,10 @@ LRESULT CALLBACK editorProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
       InvalidateRect(w, nullptr, FALSE);
       return 0;
     case WM_LBUTTONDBLCLK:
-      if(inside(GET_X_LPARAM(lp)/formScale(),GET_Y_LPARAM(lp)/formScale(),form.dateRect)){
-        auto iso=wide(date_string(form.date));form.manualDate=iso.substr(8,2)+L"."+iso.substr(5,2)+L"."+iso.substr(0,4);
-        form.dateDigit=0;form.panel=0;form.pressed=false;form.error.clear();SetFocus(w);formResize(w);return 0;
+      if(GET_Y_LPARAM(lp)/formScale()>=28 && GET_Y_LPARAM(lp)/formScale()<form.viewport &&
+         inside(GET_X_LPARAM(lp)/formScale(),GET_Y_LPARAM(lp)/formScale(),form.dateRect)){
+        form.manualDateActive=true;form.manualDate.clear();form.dateCursor=0;
+        form.panel=0;form.pressed=false;form.error.clear();SetFocus(w);formResize(w);return 0;
       }
       [[fallthrough]];
     case WM_LBUTTONDOWN: {
@@ -658,19 +660,46 @@ LRESULT CALLBACK editorProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
       return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     case WM_KEYDOWN:
-      if(!form.manualDate.empty()){
-        if(wp==VK_LEFT)form.dateDigit=std::max(0,form.dateDigit-1);
-        else if(wp==VK_RIGHT)form.dateDigit=std::min(8,form.dateDigit+1);
-        else if(wp==VK_HOME)form.dateDigit=0;
-        else if(wp==VK_END)form.dateDigit=8;
+      if(form.manualDateActive){
+        if(wp==VK_LEFT){if(form.dateCursor)--form.dateCursor;}
+        else if(wp==VK_RIGHT)form.dateCursor=std::min(form.manualDate.size(),form.dateCursor+1);
+        else if(wp==VK_HOME)form.dateCursor=0;
+        else if(wp==VK_END)form.dateCursor=form.manualDate.size();
+        else if(wp==VK_DELETE){if(form.dateCursor<form.manualDate.size())form.manualDate.erase(form.dateCursor,1);}
         else break;
         InvalidateRect(w,nullptr,FALSE);return 0;
       }break;
     case WM_CHAR:
-      if(!form.manualDate.empty()){
-        constexpr int digits[]={0,1,3,4,6,7,8,9};
-        if(wp>=L'0'&&wp<=L'9'){if(form.dateDigit<8)form.manualDate[digits[form.dateDigit++]]=wchar_t(wp);}
-        else if(wp==VK_BACK&&form.dateDigit>0){--form.dateDigit;form.manualDate[digits[form.dateDigit]]=L'0';}
+      if(form.manualDateActive){
+        auto &value=form.manualDate;
+        auto &cursor=form.dateCursor;
+        if(wp==VK_BACK&&cursor>0){value.erase(--cursor,1);}
+        else if(wp==22){ // Ctrl+V: replace the date with normalized clipboard text.
+          if(OpenClipboard(w)){
+            if(auto data=GetClipboardData(CF_UNICODETEXT)){
+              if(auto raw=static_cast<const wchar_t*>(GlobalLock(data))){
+                std::wstring pasted;
+                auto limit=GlobalSize(data)/sizeof(wchar_t);
+                for(std::size_t i=0;i<limit&&raw[i]&&pasted.size()<=10;++i){
+                  wchar_t c=raw[i];pasted+=c==L'/'||c==L'\\'?L'.':c;
+                }
+                GlobalUnlock(data);
+                if(pasted.size()<=10&&pasted.find_first_not_of(L"0123456789.")==std::wstring::npos){
+                  value=std::move(pasted);cursor=value.size();
+                }
+              }
+            }
+            CloseClipboard();
+          }
+        }
+        else if(wp==L'.'||wp==L'/'||wp==L'\\'){
+          if(cursor<value.size()&&value[cursor]==L'.')++cursor;
+          else if(value.size()<10&&(cursor==2||cursor==5))value.insert(cursor++,1,L'.');
+        }
+        else if(wp>=L'0'&&wp<=L'9'&&value.size()<10){
+          if(cursor==value.size()&&(cursor==2||cursor==5)){value+=L'.';++cursor;}
+          value.insert(cursor++,1,wchar_t(wp));
+        }
         InvalidateRect(w,nullptr,FALSE);return 0;
       }break;
     case WM_CLOSE:

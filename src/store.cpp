@@ -120,6 +120,21 @@ void migrateRedesign(sqlite3* db){
     }catch(...){sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr);sqlite3_exec(db,"PRAGMA foreign_keys=ON",nullptr,nullptr,nullptr);throw;}
     exec(db,"PRAGMA foreign_keys=ON");
 }
+void migrateExpandedIcons(sqlite3* db){
+    exec(db,"PRAGMA foreign_keys=OFF");
+    try{
+        exec(db,"BEGIN IMMEDIATE");
+        exec(db,"CREATE TABLE events_new(id INTEGER PRIMARY KEY,name TEXT NOT NULL,start TEXT NOT NULL,repeat INTEGER NOT NULL CHECK(repeat BETWEEN 0 AND 5),weekdays INTEGER NOT NULL CHECK(weekdays BETWEEN 0 AND 127),description TEXT NOT NULL DEFAULT '',icon INTEGER NOT NULL DEFAULT 0 CHECK(icon BETWEEN 0 AND 17));"
+                "INSERT INTO events_new SELECT id,name,start,repeat,weekdays,description,icon FROM events;"
+                "CREATE TABLE versions_new(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,effective TEXT NOT NULL,name TEXT NOT NULL,start TEXT NOT NULL,repeat INTEGER NOT NULL,weekdays INTEGER NOT NULL,description TEXT NOT NULL DEFAULT '',icon INTEGER NOT NULL DEFAULT 0 CHECK(icon BETWEEN 0 AND 17),PRIMARY KEY(event_id,effective));"
+                "INSERT INTO versions_new SELECT event_id,effective,name,start,repeat,weekdays,description,icon FROM event_versions;"
+                "DROP TABLE event_versions;DROP TABLE events;ALTER TABLE events_new RENAME TO events;ALTER TABLE versions_new RENAME TO event_versions;"
+                "PRAGMA user_version=9;");
+        {Statement integrity(db,"PRAGMA foreign_key_check");if(integrity.next())throw std::runtime_error("Invalid references after icon expansion");}
+        exec(db,"COMMIT");
+    }catch(...){sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr);sqlite3_exec(db,"PRAGMA foreign_keys=ON",nullptr,nullptr,nullptr);throw;}
+    exec(db,"PRAGMA foreign_keys=ON");
+}
 }
 Store::Store(const std::filesystem::path& path){
     if(!path.parent_path().empty())std::filesystem::create_directories(path.parent_path());
@@ -128,7 +143,7 @@ Store::Store(const std::filesystem::path& path){
     try{
         check(rc,db_);check(sqlite3_busy_timeout(db_,3000),db_);
         exec(db_,"PRAGMA foreign_keys=ON");
-        int schema=0;{Statement version(db_,"PRAGMA user_version");if(!version.next()||version.number(0)>8)throw std::runtime_error("Unsupported native schema");schema=int(version.number(0));}
+        int schema=0;{Statement version(db_,"PRAGMA user_version");if(!version.next()||version.number(0)>9)throw std::runtime_error("Unsupported native schema");schema=int(version.number(0));}
         if(schema>=3){
             {Statement tables(db_,schema<7?"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('events','event_versions','completion','preferences','wallpaper')":"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('events','event_versions','completion','preferences')");
             if(!tables.next()||tables.number(0)!=(schema<7?5:4))throw std::runtime_error("Not a native database");}
@@ -137,6 +152,7 @@ Store::Store(const std::filesystem::path& path){
             if(schema<6)migrateIcon(db_);
             if(schema<7)migrateNoWallpaper(db_);
             if(schema<8)migrateRedesign(db_);
+            if(schema<9)migrateExpandedIcons(db_);
             return;
         }
         // Reject unrelated databases instead of modifying them.
@@ -150,7 +166,7 @@ Store::Store(const std::filesystem::path& path){
         exec(db_,"CREATE TABLE IF NOT EXISTS event_versions(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,effective TEXT NOT NULL,name TEXT NOT NULL,start TEXT NOT NULL,repeat INTEGER NOT NULL,weekdays INTEGER NOT NULL,PRIMARY KEY(event_id,effective));"
                  "INSERT OR IGNORE INTO event_versions(event_id,effective,name,start,repeat,weekdays) SELECT id,start,name,start,repeat,weekdays FROM events WHERE NOT EXISTS(SELECT 1 FROM event_versions v WHERE v.event_id=events.id);");
         exec(db_,"CREATE TABLE IF NOT EXISTS wallpaper(id INTEGER PRIMARY KEY CHECK(id=1),content BLOB NOT NULL);PRAGMA user_version=3;");
-        exec(db_,"COMMIT");migrateCarry(db_);migrateDescription(db_);migrateIcon(db_);migrateNoWallpaper(db_);migrateRedesign(db_);
+        exec(db_,"COMMIT");migrateCarry(db_);migrateDescription(db_);migrateIcon(db_);migrateNoWallpaper(db_);migrateRedesign(db_);migrateExpandedIcons(db_);
     }catch(...){if(db_){sqlite3_close(db_);db_=nullptr;}throw;}
 }
 Store::~Store(){if(db_)sqlite3_close(db_);}
@@ -315,7 +331,7 @@ void copyDatabase(sqlite3* to,sqlite3* from){
     if(rc!=SQLITE_DONE||end!=SQLITE_OK)throw std::runtime_error("Backup transfer failed");
 }
 void validateBackup(sqlite3* db){
-    Statement version(db,"PRAGMA user_version");if(!version.next()||version.number(0)<3||version.number(0)>8)throw std::runtime_error("Not a native backup");
+    Statement version(db,"PRAGMA user_version");if(!version.next()||version.number(0)<3||version.number(0)>9)throw std::runtime_error("Not a native backup");
     Statement checkDb(db,"PRAGMA quick_check");if(!checkDb.next()||checkDb.string(0)!="ok")throw std::runtime_error("Corrupt backup");
     Statement tables(db,version.number(0)<7?"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('events','event_versions','completion','preferences','wallpaper')":"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('events','event_versions','completion','preferences')");
     if(!tables.next()||tables.number(0)!=(version.number(0)<7?5:4))throw std::runtime_error("Invalid backup schema");
@@ -340,14 +356,15 @@ void Store::restore(const std::filesystem::path& source){
     // Keep the source on the same read snapshot between validation and copying.
     exec(in.db,"BEGIN");validateBackup(in.db);
     int schema;{Statement version(in.db,"PRAGMA user_version");version.next();schema=int(version.number(0));}
-    if(schema<8){
+    if(schema<9){
         ExternalDb converted(":memory:",SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE);
         copyDatabase(converted.db,in.db);
         if(schema==3)migrateCarry(converted.db);
         if(schema<5)migrateDescription(converted.db);
         if(schema<6)migrateIcon(converted.db);
         if(schema<7)migrateNoWallpaper(converted.db);
-        migrateRedesign(converted.db);validateBackup(converted.db);copyDatabase(db_,converted.db);
+        if(schema<8)migrateRedesign(converted.db);
+        migrateExpandedIcons(converted.db);validateBackup(converted.db);copyDatabase(db_,converted.db);
     }else copyDatabase(db_,in.db);
     exec(in.db,"COMMIT");
 }
