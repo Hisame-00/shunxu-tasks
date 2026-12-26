@@ -72,6 +72,8 @@ bool autostart = false;
 std::optional<Event> editing;
 Date editorDate{};
 ComPtr<ID2D1Factory> factory;
+std::array<ComPtr<ID2D1PathGeometry>, eventIconCount> symbolPaths;
+ComPtr<ID2D1StrokeStyle> symbolStroke;
 ComPtr<IDWriteFactory> writing;
 struct CachedFormat {
   float size;
@@ -272,6 +274,8 @@ void releaseGraphics() {
   mainView.target.Reset();
   std::vector<CachedFormat>().swap(textFormats);
   writing.Reset();
+  for (auto &path : symbolPaths) path.Reset();
+  symbolStroke.Reset();
   factory.Reset();
 }
 Date weekStart(Date d) {

@@ -51,6 +51,150 @@ void chevron(Paint &p, float x, float y, bool open, D2D1_COLOR_F c) {
   p.line(x - 4, y - 2 * d, x, y + 2 * d, c, 1.3f);
   p.line(x, y + 2 * d, x + 4, y - 2 * d, c, 1.3f);
 }
+// Keep each outline in a 24-unit coordinate system. Reuse geometry across
+// rows and frames, and release it together with its Direct2D factory.
+ID2D1PathGeometry *symbolOutline(EventIcon icon) {
+  auto &cached = symbolPaths[static_cast<std::size_t>(icon)];
+  if (!cached) {
+    ComPtr<ID2D1PathGeometry> path;
+    ComPtr<ID2D1GeometrySink> sink;
+    require(factory->CreatePathGeometry(path.GetAddressOf()));
+    require(path->Open(sink.GetAddressOf()));
+    auto move = [&](float x, float y) {
+      sink->BeginFigure(D2D1::Point2F(x,y), D2D1_FIGURE_BEGIN_HOLLOW);
+    };
+    auto line = [&](float x, float y) { sink->AddLine(D2D1::Point2F(x,y)); };
+    auto curve = [&](float a, float b, float c, float d, float x, float y) {
+      sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(a,b),
+                      D2D1::Point2F(c,d), D2D1::Point2F(x,y)));
+    };
+    auto end = [&](bool closed) {
+      sink->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+    };
+    switch (icon) {
+    case EventIcon::plane:
+      move(21.6f, 2.4f);
+      curve(20.5f, 1.3f, 18.4f, 2.1f, 16.9f, 3.6f);
+      line(13, 7.5f);
+      line(4.7f, 4.7f);
+      line(2.5f, 6.9f);
+      line(9.1f, 11.4f);
+      line(5.9f, 15.4f);
+      line(3, 15);
+      line(1.8f, 16.3f);
+      line(5.7f, 18.3f);
+      line(7.7f, 22.2f);
+      line(9, 21);
+      line(8.6f, 18.1f);
+      line(12.6f, 14.9f);
+      line(17.1f, 21.5f);
+      line(19.3f, 19.3f);
+      line(16.5f, 11);
+      line(20.4f, 7.1f);
+      curve(21.9f, 5.6f, 22.7f, 3.5f, 21.6f, 2.4f);
+      end(true);
+      break;
+    case EventIcon::wrench:
+      move(21.6f, 6.2f);
+      line(17.9f, 9.9f);
+      line(14.8f, 9.2f);
+      line(14.1f, 6.1f);
+      line(17.8f, 2.4f);
+      curve(13.2f, 0.8f, 8.5f, 4.7f, 9.3f, 9.3f);
+      line(9.6f, 10.8f);
+      line(2.8f, 17.6f);
+      curve(0.4f, 20, 4, 23.6f, 6.4f, 21.2f);
+      line(13.2f, 14.4f);
+      curve(18.3f, 16.1f, 23.2f, 11.5f, 21.6f, 6.2f);
+      end(true);
+      break;
+    case EventIcon::piggy_bank:
+      move(4, 12);
+      curve(4, 7.5f, 8.6f, 4.6f, 14.2f, 6);
+      line(17.6f, 4.4f);
+      line(17.6f, 7.4f);
+      curve(18.9f, 8.1f, 19.6f, 9.2f, 20, 10.5f);
+      line(22.2f, 10.5f);
+      line(22.2f, 14.6f);
+      line(20, 15.3f);
+      curve(19.5f, 16.4f, 18.9f, 17, 18, 17.5f);
+      line(18, 20);
+      line(14.4f, 20);
+      line(14.4f, 18);
+      curve(13.1f, 18.3f, 11.5f, 18.3f, 10, 18);
+      line(10, 20);
+      line(6.5f, 20);
+      line(6.5f, 17);
+      curve(4.8f, 15.6f, 4, 14.2f, 4, 12);
+      end(true);
+      move(4, 11.6f);
+      curve(2.3f, 11.6f, 1.3f, 10.2f, 1.7f, 8.7f);
+      end(false);
+      break;
+    case EventIcon::calendar:
+      move(4.5f, 4);
+      line(19.5f, 4);
+      curve(21, 4, 21.5f, 5, 21.5f, 6);
+      line(21.5f, 20);
+      curve(21.5f, 21.2f, 20.7f, 22, 19.5f, 22);
+      line(4.5f, 22);
+      curve(3.3f, 22, 2.5f, 21.2f, 2.5f, 20);
+      line(2.5f, 6);
+      curve(2.5f, 5, 3.3f, 4, 4.5f, 4);
+      end(true);
+      move(7.5f, 2);
+      line(7.5f, 6);
+      end(false);
+      move(16.5f, 2);
+      line(16.5f, 6);
+      end(false);
+      move(2.5f, 10);
+      line(21.5f, 10);
+      end(false);
+      break;
+    case EventIcon::flag:
+      move(4, 22);
+      line(4, 3);
+      curve(9.6f, -0.5f, 14.4f, 6.6f, 20, 3);
+      line(20, 15);
+      curve(14.4f, 18.6f, 9.6f, 11.5f, 4, 15);
+      end(false);
+      break;
+    default: return nullptr;
+    }
+    require(sink->Close());
+    cached = std::move(path);
+  }
+  return cached.Get();
+}
+
+void drawOutlineSymbol(Paint &p, EventIcon icon, float x, float y, float size,
+                       D2D1_COLOR_F ink) {
+  auto path = symbolOutline(icon);
+  if (!path) return;
+  if (!symbolStroke) {
+    auto props = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,
+        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+    require(factory->CreateStrokeStyle(&props, nullptr, 0, symbolStroke.GetAddressOf()));
+  }
+  D2D1::Matrix3x2F previous;
+  p.rt->GetTransform(&previous);
+  float scaleFactor = size / 24.f;
+  p.rt->SetTransform(D2D1::Matrix3x2F::Scale(scaleFactor,scaleFactor) *
+                     D2D1::Matrix3x2F::Translation(x,y) * previous);
+  p.brush->SetColor(ink);
+  p.rt->DrawGeometry(path, p.brush.Get(), 2.f, symbolStroke.Get());
+  auto dot = [&](float cx, float cy) {
+    p.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx,cy),1.12f,1.12f),p.brush.Get());
+  };
+  if (icon == EventIcon::piggy_bank) dot(16,10.6f);
+  if (icon == EventIcon::calendar)
+    for (float row : {14.f,18.f})
+      for (float col : {7.f,12.f,17.f}) dot(col,row);
+  p.rt->SetTransform(previous);
+}
+
+
 // Small vector marks use the same ink as text, independent of emoji fonts.
 void drawEventIcon(Paint &p, EventIcon icon, float x, float y, float size,
                    D2D1_COLOR_F ink) {
@@ -116,34 +260,16 @@ void drawEventIcon(Paint &p, EventIcon icon, float x, float y, float size,
   case EventIcon::important: line(8,2,8,10);line(8,13,8,14);break;
   case EventIcon::cleaning: line(13,1,7,9);line(7,9,3,7);line(3,7,1,12);line(1,12,7,15);line(7,15,10,10);line(10,10,7,9);line(3,10,8,13);break;
   case EventIcon::programming: line(5,5,1,8);line(1,8,5,11);line(11,5,15,8);line(15,8,11,11);line(9,4,7,12);break;
-  case EventIcon::plane:
-    line(8,1,8,14);line(8,5,1,10);line(1,10,1,12);line(1,12,8,10);
-    line(8,5,15,10);line(15,10,15,12);line(15,12,8,10);
-    line(5,15,8,13);line(8,13,11,15);break;
-  case EventIcon::wrench:
-    line(11,1,8,2);line(8,2,7,5);line(7,5,8,7);
-    line(8,7,1,13);line(1,13,3,15);line(3,15,10,8);
-    line(10,8,13,8);line(13,8,15,5);line(15,5,15,3);
-    line(15,3,12,6);line(12,6,10,4);line(10,4,11,1);break;
   case EventIcon::pulse:
     line(1,8,4,8);line(4,8,6,3);line(6,3,9,13);
     line(9,13,11,6);line(11,6,13,8);line(13,8,15,8);break;
+  case EventIcon::plane:
+  case EventIcon::wrench:
   case EventIcon::piggy_bank:
-    line(2,7,5,5);line(5,5,6,2);line(6,2,9,4);
-    line(9,4,12,5);line(12,5,14,7);line(14,7,15,7);
-    line(15,7,15,11);line(15,11,13,11);line(13,11,12,14);
-    line(12,14,10,14);line(10,14,10,12);line(10,12,6,12);
-    line(6,12,6,14);line(6,14,4,14);line(4,14,3,11);
-    line(3,11,2,9);line(2,9,1,9);line(1,9,1,7);line(1,7,2,7);
-    line(7,6,10,6);line(12,8,12.3f,8);break;
   case EventIcon::calendar:
-    rect(1.5f,3,14.5f,14.5f,1);line(5,1,5,5);line(11,1,11,5);
-    line(1.5f,6,14.5f,6);line(4,9,5,9);line(8,9,9,9);line(11,9,12,9);
-    line(4,12,5,12);rect(7,10.5f,10,13.5f,.5f);line(11,12,12,12);break;
   case EventIcon::flag:
-    line(3,1,3,15);line(3,2,8,2);line(8,2,10,4);
-    line(10,4,15,4);line(15,4,13,7);line(13,7,15,10);
-    line(15,10,10,10);line(10,10,8,8);line(8,8,3,8);break;
+    drawOutlineSymbol(p,icon,x,y,size,ink);
+    break;
   case EventIcon::star: {
     constexpr float points[][2] = {
         {8, 1},     {10, 5.7f}, {15, 6.1f},   {11.2f, 9.5f}, {12.3f, 15},
