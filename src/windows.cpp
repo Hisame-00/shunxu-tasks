@@ -1415,6 +1415,21 @@ int uiSmoke(const std::filesystem::path &directory) {
                             }),
                 "Calendar grid title did not wrap");
     }
+    {
+      auto format=wrapFormat(14);
+      for(const auto &name:std::array<std::string,2>{"Birthday","Grandfather birthday celebration"}){
+        auto layout=wrapLayout(name,format.Get(),72);
+        auto length=wide(name).size();
+        DWRITE_HIT_TEST_METRICS metrics{};float x=0,y=0;
+        checkUi(SUCCEEDED(layout->HitTestTextPosition(UINT32(length-1),TRUE,&x,&y,&metrics)),
+                "Calendar title final line metrics");
+        float titleY=100+(29-wrapLine(14))/2;
+        auto icon=inlineIconBounds(layout.Get(),length,10,titleY,100,12);
+        checkUi(icon&&std::abs((icon->top+icon->bottom)/2-(titleY+y+metrics.height/2))<.01f,
+                "Calendar symbol vertically centered on last title line");
+        checkUi(name=="Birthday"?y==0:y>0,"Single and wrapped calendar title fixtures");
+      }
+    }
     navigate(mainView, Page::search);
     checkUi(mainView.searchBox != nullptr, "Search edit absent");
     RECT searchRect{};
@@ -1513,8 +1528,15 @@ int uiSmoke(const std::filesystem::path &directory) {
     checkUi(editor!=nullptr&&!form.error.empty(),"Empty date cannot be saved");
     UpdateWindow(editor);
     doubleClickDate();
-    for(wchar_t ch:std::wstring(L"29/02\\2028"))SendMessageW(editor,WM_CHAR,ch,0);
-    checkUi(form.manualDate==L"29.02.2028","Date separator normalization");
+    for(wchar_t ch:std::wstring(L"abc\u0410\u044f!@#$%-+ =_"))SendMessageW(editor,WM_CHAR,ch,0);
+    SendMessageW(editor,WM_UNICHAR,0x10031,0);
+    checkUi(form.manualDate.empty()&&form.dateCursor==0,"Unsupported date characters ignored");
+    for(wchar_t ch:std::wstring(L"2a9/0!2\\2\u04310-2+8"))SendMessageW(editor,WM_CHAR,ch,0);
+    checkUi(form.manualDate==L"29.02.2028","Date separator normalization and filtering");
+    checkUi(filteredDatePaste(L"2a9/0!2\\2\u04310-2+8")==L"29.02.2028"&&
+            filteredDatePaste(L"29022028")==L"29.02.2028"&&
+            !filteredDatePaste(L"letters only!")&&!filteredDatePaste(L"290220281"),
+            "Clipboard date filtering and digit limit");
     doubleClickDate();
     auto iso=wide(date_string(d));
     for(wchar_t ch:iso.substr(8,2)+iso.substr(5,2)+iso.substr(0,4))SendMessageW(editor,WM_CHAR,ch,0);
@@ -1653,7 +1675,7 @@ int uiSmoke(const std::filesystem::path &directory) {
   std::ofstream out(directory / L"ui-result.txt");
   out << "UI smoke passed: five themes, Today, three calendar modes, search, "
          "settings, editor, icon selection and persistence, default "
-         "carry-forward, date grid, empty date editing, normalized separators, six new icons, weekly repeat, wrapped event titles, "
+         "carry-forward, date grid, empty date editing, normalized separators, date character filtering, centered calendar symbols, six new icons, weekly repeat, wrapped event titles, "
          "theme-independent application icon, explicit taskbar metadata, "
          "main window reopening, settings save and reset, and graphics "
          "release.\n";

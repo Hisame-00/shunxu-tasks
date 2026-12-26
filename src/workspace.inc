@@ -447,6 +447,18 @@ ComPtr<IDWriteTextLayout> wrapLayout(const std::string &name,
                                     layout.GetAddressOf()));
   return layout;
 }
+// Inline event symbols share the exact text-layout origin and final line
+// height, including when a title wraps onto multiple lines.
+std::optional<D2D1_RECT_F> inlineIconBounds(IDWriteTextLayout *layout,
+    std::size_t length, float textX, float titleY, float right, float size) {
+  DWRITE_HIT_TEST_METRICS metrics{};
+  float x=0,y=0;
+  if(!length||FAILED(layout->HitTestTextPosition(
+        UINT32(length-1),TRUE,&x,&y,&metrics)))return std::nullopt;
+  float iconX=std::clamp(textX+x+4.f,textX,std::max(textX,right-size));
+  float iconY=titleY+y+(metrics.height-size)/2;
+  return D2D1::RectF(iconX,iconY,iconX+size,iconY+size);
+}
 #include "markdown_view.inc"
 using RowHeights =
     std::map<std::tuple<std::string_view, std::string_view, bool>, float>;
@@ -946,9 +958,14 @@ void drawCalendar(View &v, Paint &p) {
 
         p.fill(rr, entry, 4);
         auto layout = wrapLayout(row.event.name, format.Get(), cw - 20 - (row.event.icon==EventIcon::none?0.f:16.f));
-        p.wrapped(layout.Get(), rr.left + 5, yy + (29 - wrapLine(14)) / 2,
-                  row.done ? muted() : fg());
-        if(row.event.icon!=EventIcon::none){DWRITE_HIT_TEST_METRICS m{};float ix=0,iy=0;auto len=wide(row.event.name).size();if(len&&SUCCEEDED(layout->HitTestTextPosition(UINT32(len-1),TRUE,&ix,&iy,&m)))drawEventIcon(p,row.event.icon,std::min(rr.right-14,rr.left+9+ix),yy+4+iy,12,accent());}
+        float textX=rr.left+5, titleY=yy+(29-wrapLine(14))/2;
+        p.wrapped(layout.Get(),textX,titleY,row.done?muted():fg());
+        if(row.event.icon!=EventIcon::none){
+          constexpr float iconSize=12;
+          if(auto icon=inlineIconBounds(layout.Get(),wide(row.event.name).size(),
+                                      textX,titleY,rr.right-2,iconSize))
+            drawEventIcon(p,row.event.icon,icon->left,icon->top,iconSize,accent());
+        }
       }
       r.top = std::max(r.top, gridTop);
       r.bottom = std::min(r.bottom, gridBottom);

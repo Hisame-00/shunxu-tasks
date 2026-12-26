@@ -28,6 +28,34 @@ constexpr std::array<Repeat, 5> repeatChoices{Repeat::until_done, Repeat::daily,
                                               Repeat::yearly};
 float descriptionShift() { return 0.f; }
 
+// Only ASCII date digits and the three supported separators reach the buffer.
+// Keep typing and clipboard input on the same normalization path.
+bool insertDateChar(std::wstring &value, std::size_t &cursor, wchar_t ch) {
+  if(ch==L'.'||ch==L'/'||ch==L'\\'){
+    if(cursor<value.size()&&value[cursor]==L'.'){++cursor;return true;}
+    if(value.size()<10&&(cursor==2||cursor==5)){
+      value.insert(cursor++,1,L'.');return true;
+    }
+    return false;
+  }
+  if(ch<L'0'||ch>L'9'||value.size()>=10||
+     std::count_if(value.begin(),value.end(),[](wchar_t c){return c>=L'0'&&c<=L'9';})>=8)
+    return false;
+  if(cursor==value.size()&&(cursor==2||cursor==5)){value+=L'.';++cursor;}
+  value.insert(cursor++,1,ch);
+  return true;
+}
+std::optional<std::wstring> filteredDatePaste(std::wstring_view input) {
+  std::wstring value;
+  std::size_t cursor=0, digits=0;
+  for(wchar_t ch:input){
+    if(ch>=L'0'&&ch<=L'9'&&++digits>8)return std::nullopt;
+    insertDateChar(value,cursor,ch);
+  }
+  if(!digits)return std::nullopt;
+  return value;
+}
+
 float formHeight() {
   float h = 467 + (form.repeat == Repeat::weekly ? 42.f : 0.f) +
             (form.error.empty() ? 0.f : 30.f);
@@ -669,38 +697,35 @@ LRESULT CALLBACK editorProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
         else break;
         InvalidateRect(w,nullptr,FALSE);return 0;
       }break;
+    case WM_UNICHAR:
+      if(wp==UNICODE_NOCHAR)return TRUE;
+      [[fallthrough]];
     case WM_CHAR:
       if(form.manualDateActive){
         auto &value=form.manualDate;
         auto &cursor=form.dateCursor;
-        if(wp==VK_BACK&&cursor>0){value.erase(--cursor,1);}
-        else if(wp==22){ // Ctrl+V: replace the date with normalized clipboard text.
+        bool changed=false;
+        if(wp==VK_BACK&&cursor>0){value.erase(--cursor,1);changed=true;}
+        else if(wp==22){ // Ctrl+V: ignore unsupported characters in clipboard text.
           if(OpenClipboard(w)){
             if(auto data=GetClipboardData(CF_UNICODETEXT)){
               if(auto raw=static_cast<const wchar_t*>(GlobalLock(data))){
-                std::wstring pasted;
                 auto limit=GlobalSize(data)/sizeof(wchar_t);
-                for(std::size_t i=0;i<limit&&raw[i]&&pasted.size()<=10;++i){
-                  wchar_t c=raw[i];pasted+=c==L'/'||c==L'\\'?L'.':c;
+                auto end=std::find(raw,raw+limit,L'\0');
+                if(auto pasted=filteredDatePaste(std::wstring_view(raw,std::size_t(end-raw)))){
+                  value=std::move(*pasted);cursor=value.size();changed=true;
                 }
                 GlobalUnlock(data);
-                if(pasted.size()<=10&&pasted.find_first_not_of(L"0123456789.")==std::wstring::npos){
-                  value=std::move(pasted);cursor=value.size();
-                }
               }
             }
             CloseClipboard();
           }
         }
-        else if(wp==L'.'||wp==L'/'||wp==L'\\'){
-          if(cursor<value.size()&&value[cursor]==L'.')++cursor;
-          else if(value.size()<10&&(cursor==2||cursor==5))value.insert(cursor++,1,L'.');
-        }
-        else if(wp>=L'0'&&wp<=L'9'&&value.size()<10){
-          if(cursor==value.size()&&(cursor==2||cursor==5)){value+=L'.';++cursor;}
-          value.insert(cursor++,1,wchar_t(wp));
-        }
-        InvalidateRect(w,nullptr,FALSE);return 0;
+        else if(wp<=0x7f)changed=insertDateChar(value,cursor,wchar_t(wp));
+        // Ignore letters, unsupported punctuation, and non-ASCII input
+        // without changing the current date or moving the caret.
+        if(changed)InvalidateRect(w,nullptr,FALSE);
+        return 0;
       }break;
     case WM_CLOSE:
       DestroyWindow(w);
