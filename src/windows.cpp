@@ -1417,7 +1417,7 @@ int uiSmoke(const std::filesystem::path &directory) {
     }
     {
       auto format=wrapFormat(14);
-      for(const auto &name:std::array<std::string,2>{"Birthday","Grandfather birthday celebration"}){
+      for(const auto &name:std::array<std::string,2>{"Day","Grandfather birthday celebration"}){
         auto layout=wrapLayout(name,format.Get(),72);
         auto length=wide(name).size();
         DWRITE_HIT_TEST_METRICS metrics{};float x=0,y=0;
@@ -1427,7 +1427,16 @@ int uiSmoke(const std::filesystem::path &directory) {
         auto icon=inlineIconBounds(layout.Get(),length,10,titleY,100,12);
         checkUi(icon&&std::abs((icon->top+icon->bottom)/2-(titleY+y+metrics.height/2))<.01f,
                 "Calendar symbol vertically centered on last title line");
-        checkUi(name=="Birthday"?y==0:y>0,"Single and wrapped calendar title fixtures");
+        DWRITE_TEXT_METRICS layoutMetrics{};
+        checkUi(SUCCEEDED(layout->GetMetrics(&layoutMetrics)),
+                "Calendar title layout metrics");
+        DWRITE_HIT_TEST_METRICS firstMetrics{};float firstX=0,firstY=0;
+        checkUi(SUCCEEDED(layout->HitTestTextPosition(0,FALSE,&firstX,&firstY,&firstMetrics)),
+                "Calendar title first line metrics");
+        checkUi(name=="Day"?
+                    layoutMetrics.lineCount==1&&std::abs(y-firstY)<.01f:
+                    layoutMetrics.lineCount>1&&y>firstY,
+                "Single and wrapped calendar title fixtures");
       }
     }
     navigate(mainView, Page::search);
