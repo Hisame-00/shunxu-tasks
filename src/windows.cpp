@@ -116,7 +116,9 @@ struct View {
   HFONT searchFont{};
   std::vector<std::pair<std::size_t, D2D1_RECT_F>> taskRects;
   std::optional<std::size_t> dragTask, dropTask;
-  std::map<std::size_t,float> dragOffsets;
+  float listTop{}, listBottom{}, grabY{};
+  ULONGLONG dragTick{};
+  bool dragMoved{}, dragDirty{};
   float dragPressX{}, dragPressY{}, dragPointerX{}, dragPointerY{};
   bool leftPressed{};
   POINT pressPoint{};
@@ -295,7 +297,7 @@ Date shiftMonth(Date d, int n) {
 }
 void load(View &v) {
   if (v.dragTask) {
-    v.dragOffsets.clear();if(v.window)KillTimer(v.window,5);
+    if(v.window)KillTimer(v.window,5);
     v.dragTask.reset();
     v.dropTask.reset();
     if (GetCapture() == v.window)
@@ -807,14 +809,13 @@ LRESULT CALLBACK viewProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
       if (v->dragTask) {
         v->dragPointerX = v->hoverX;
         v->dragPointerY = v->hoverY;
-        v->dropTask.reset();
-        for (auto &[i, r] : v->taskRects)
-          if (inside(v->hoverX, v->hoverY, r)) {
-            v->dropTask = i;
-            break;
-          }
-        SetTimer(w,5,16,nullptr);
-        InvalidateRect(w, nullptr, FALSE);
+        if (!v->dragMoved && (std::abs(v->hoverY-v->dragPressY)>=3 ||
+                              std::abs(v->hoverX-v->dragPressX)>=3)) {
+          v->dragMoved=true;
+          v->dragTick=GetTickCount64();
+          SetTimer(w,5,16,nullptr);
+        }
+        v->dragDirty=true;
         return 0;
       }
 
@@ -887,6 +888,8 @@ LRESULT CALLBACK viewProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
           if (inside(x, y, r)) {
             stopScroll(*v);
             v->dragTask = i;
+            v->dragMoved = v->dragDirty = false;
+            v->grabY = y - v->listTop + v->offset - v->rowWrap.starts.at(i);
             v->dropTask = i;
             v->dragPressX = v->dragPointerX = x;
             v->dragPressY = v->dragPointerY = y;
@@ -924,7 +927,7 @@ LRESULT CALLBACK viewProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
         InvalidateRect(w, nullptr, FALSE);
       v->dragTask.reset();
       v->dropTask.reset();
-      v->dragOffsets.clear();KillTimer(w,5);
+      KillTimer(w,5);
       v->draggingScroll = false;
       v->leftPressed = false;
       return 0;
@@ -936,17 +939,12 @@ LRESULT CALLBACK viewProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONUP: {
       if (v->dragTask) {
         auto from = *v->dragTask;
-        std::optional<std::size_t> to;
-        float x = GET_X_LPARAM(lp) / scale(*v),
-              y = GET_Y_LPARAM(lp) / scale(*v) - 28;
-        for (auto &[i, r] : v->taskRects)
-          if (inside(x, y, r)) {
-            to = i;
-            break;
-          }
+        v->dragPointerX = GET_X_LPARAM(lp) / scale(*v);
+        v->dragPointerY = GET_Y_LPARAM(lp) / scale(*v) - 28;
+        auto to = v->dragMoved ? taskDropIndex(*v) : v->dragTask;
         v->dragTask.reset();
         v->dropTask.reset();
-        v->dragOffsets.clear();KillTimer(w,5);
+        KillTimer(w,5);
         v->leftPressed = false;
         ReleaseCapture();
         if (to && from != *to && from < v->rows.size() &&
@@ -966,7 +964,19 @@ LRESULT CALLBACK viewProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
             ++at;
           order.insert(at, id);
           db.taskOrder(order);
-          refresh();
+          // Preserve measured heights and scroll position after a successful write.
+          auto &starts=v->rowWrap.starts;
+          float span=starts[from+1]-starts[from];
+          auto begin=v->rows.begin();
+          if(from<*to){
+            std::rotate(begin+from,begin+from+1,begin+*to+1);
+            for(auto i=from+1;i<=*to;++i)starts[i]=starts[i+1]-span;
+          }else{
+            std::rotate(begin+*to,begin+from,begin+from+1);
+            for(auto i=from;i>*to;--i)starts[i]=starts[i-1]+span;
+          }
+          v->taskRects.clear();
+          v->actions.clear();
         }
         InvalidateRect(w, nullptr, FALSE);
         return 0;
@@ -1046,7 +1056,14 @@ LRESULT CALLBACK viewProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
         refresh();
       break;
     case WM_TIMER:
-      if(wp==5){if(!v->dragTask){KillTimer(w,5);v->dragOffsets.clear();}InvalidateRect(w,nullptr,FALSE);return 0;}
+      if (wp == 5) {
+        if (!v->dragTask || !v->dragMoved) { KillTimer(w,5); return 0; }
+        auto now=GetTickCount64();
+        float seconds=std::min(.05f,float(now-v->dragTick)*.001f);
+        v->dragTick=now;
+        if (advanceTaskDrag(*v,seconds)) InvalidateRect(w,nullptr,FALSE);
+        return 0;
+      }
       if (wp == 4) {
         if (v->date != today())
           refresh();
@@ -1361,6 +1378,24 @@ int uiSmoke(const std::filesystem::path &directory) {
     checkUi(mainView.rowWrap.starts.size() == 25 &&
                 mainView.rowWrap.starts.back() > 24 * 45,
             "Long Today title did not wrap");
+    if (themeIndex == 0 && mainView.scrollLimit > 0) {
+      auto &v=mainView;
+      v.dragTask=1;
+      v.dragPointerX=left(v)+60;
+      v.dragPointerY=v.listBottom+5;
+      for(int n=0;n<200;++n)advanceTaskDrag(v,.05f);
+      checkUi(v.offset==v.scrollLimit && v.dropTask==v.rows.size()-1,"Auto-scroll down");
+      redraw(v);
+      v.dragPointerY=v.listTop-5;
+      for(int n=0;n<200;++n)advanceTaskDrag(v,.05f);
+      checkUi(v.offset==0 && v.dropTask==0,"Auto-scroll up");
+      v.dragPointerY=(v.listTop+v.listBottom)*.5f;
+      advanceTaskDrag(v,.05f);
+      checkUi(v.offset==0,"No drag scrolling in center");
+      v.dragTask.reset();
+      v.dropTask.reset();
+      redraw(v);
+    }
     auto oldWidth = mainView.rowWrap.width;
     auto oldTotal = mainView.rowWrap.starts.back();
     RECT oldRect{};

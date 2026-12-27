@@ -176,7 +176,7 @@ void formSave(HWND w) {
 }
 const wchar_t *repeatLabel(Repeat r) {
   switch (r) {
-  case Repeat::rule: return tr(L"By rule",L"По правилу");
+  case Repeat::rule: return tr(L"Customizable",L"Настраиваемое");
   case Repeat::once:
     return tr(L"One-time (existing)", L"Однократно (ранее)");
   case Repeat::daily:

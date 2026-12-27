@@ -631,8 +631,33 @@ std::size_t visibleRow(const WrapCache &cache, float offset) {
              ? 0
              : std::size_t(it - cache.starts.begin() - 1);
 }
+// Hit-test against unshifted row boundaries, even between paint frames.
+std::optional<std::size_t> taskDropIndex(const View &v) {
+  if (v.rows.empty() || v.rowWrap.starts.size()!=v.rows.size()+1 ||
+      v.listBottom<=v.listTop || v.dragPointerX<left(v) ||
+      v.dragPointerX>logical(v).width-18) return {};
+  float y=std::clamp(v.dragPointerY,v.listTop,v.listBottom-.01f);
+  return std::min(v.rows.size()-1,visibleRow(v.rowWrap,v.offset+y-v.listTop));
+}
+bool advanceTaskDrag(View &v,float seconds) {
+  auto before=v.offset;
+  float zone=std::min(56.f,(v.listBottom-v.listTop)*.25f);
+  if(zone>0 && taskDropIndex(v)) {
+    float speed=std::clamp((v.dragPointerY-v.listBottom+zone)/zone,0.f,1.f)
+               -std::clamp((v.listTop+zone-v.dragPointerY)/zone,0.f,1.f);
+    v.offset=std::clamp(v.offset+speed*780.f*seconds,0.f,v.scrollLimit);
+    v.scrollGoal=v.offset;
+  }
+  auto next=taskDropIndex(v);
+  bool changed=v.dragDirty || before!=v.offset || next!=v.dropTask;
+  v.dropTask=next;
+  v.dragDirty=false;
+  return changed;
+}
 void drawRows(View &v, Paint &p, float y, float bottom, float height) {
   v.taskRects.clear();
+  v.listTop=y;
+  v.listBottom=bottom;
   auto w = logical(v).width, l = left(v);
   float visible = std::max(0.f, bottom - y), font = 16.f,
         textX = l + 31, textRight = w - 58;
@@ -751,31 +776,24 @@ void drawRows(View &v, Paint &p, float y, float bottom, float height) {
         });
     }
   };
-  for (std::size_t i = visibleRow(v.rowWrap, v.offset); i < v.rows.size();
-       ++i) {
-    float yy = y + starts[i] - v.offset;
-    if (yy >= bottom)
-      break;
-    auto area = D2D1::RectF(l, std::max(y, yy), cardRight,
-                            std::min(bottom, y + starts[i + 1] - v.offset));
-    if (v.page == Page::today)
-      v.taskRects.emplace_back(i, area);
-    if (v.dragTask == i) {
-    } else
-      {
-        float target=0;
-        if(v.dragTask&&v.dropTask){auto from=*v.dragTask,to=*v.dropTask;float size=starts[from+1]-starts[from];
-          if(from<to&&i>from&&i<=to)target=-size;
-          else if(from>to&&i>=to&&i<from)target=size;
-        }
-        float displacement=0;
-        if(v.dragTask){auto &offset=v.dragOffsets[i];offset+=(target-offset)*.23f;if(std::abs(target-offset)<.5f)offset=target;displacement=offset;}
-        drawTask(i,yy+displacement,false);
-      }
-    if (v.dragTask && v.dropTask == i && *v.dragTask != i) {
-      float edge = *v.dragTask < i ? area.bottom - 2 : area.top + 2;
-      p.line(area.left, edge, area.right, edge, accent(), 2);
-    }
+  // Include rows just beyond the viewport that move into the insertion gap.
+  const auto from=v.dragTask.value_or(v.rows.size());
+  const auto to=v.dropTask.value_or(from);
+  const float gap=from<v.rows.size()?starts[from+1]-starts[from]:0.f;
+  for (auto i=visibleRow(v.rowWrap,v.offset-(from>to?gap:0.f)); i<v.rows.size(); ++i) {
+    float yy=y+starts[i]-v.offset;
+    if(yy>=bottom+(from<to?gap:0.f))break;
+    if (!v.dragTask && v.page==Page::today)
+      v.taskRects.emplace_back(i,D2D1::RectF(l,std::max(y,yy),cardRight,
+                                 std::min(bottom,y+starts[i+1]-v.offset)));
+    if(i==from)continue;
+    if(i>from && i<=to)yy-=gap;
+    if(i>=to && i<from)yy+=gap;
+    if(yy<bottom && yy+(starts[i+1]-starts[i])>y)drawTask(i,yy,false);
+  }
+  if(from!=to && to<v.rows.size()){
+    float edge=y-v.offset+(from<to?starts[to+1]-2:starts[to]+2);
+    p.line(l,edge,cardRight,edge,accent(),2);
   }
   if (v.dragTask && *v.dragTask < v.rows.size()) {
     auto i = *v.dragTask;
@@ -791,7 +809,7 @@ void drawRows(View &v, Paint &p, float y, float bottom, float height) {
     translated._31 += dx;
     p.rt->SetTransform(translated);
     float maxY=std::max(y,bottom-(starts[i+1]-starts[i]));
-    drawTask(i, std::clamp(y + starts[i] - v.offset + v.dragPointerY - v.dragPressY,y,maxY), true);
+    drawTask(i, std::clamp(v.dragPointerY - v.grabY,y,maxY), true);
     p.rt->SetTransform(original);
     v.actions.resize(count);
   }
@@ -1327,7 +1345,7 @@ void drawSettings(View &v, Paint &p) {
   scrollbar(v, p, 65, z.height - 55, z.height - 120 + v.scrollLimit, v.offset);
   auto about = fg();
   about.a = .45f;
-  p.text(L"Shunxu-Tasks · 2.2.0",
+  p.text(L"Shunxu-Tasks · 2.3.0",
          D2D1::RectF(l, z.height - 23, l+220, z.height - 9), 12, about);
   button(v,p,D2D1::RectF(l,z.height-51,l+125,z.height-27),tr(L"License",L"Лицензия"),[&v]{showLicense(v.window);},true,false,14);
 }

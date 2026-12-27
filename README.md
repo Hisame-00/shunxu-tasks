@@ -8,14 +8,14 @@
 
 Minimalist, portable, offline task organizer for Windows.
 
-**Version 2.2.0** · English and Russian · Seven color themes
+**Version 2.3.0** · English and Russian · Seven color themes
 
 No accounts, telemetry, cloud services or installation.
 
 ## Features
 
 - Today, Calendar (week/month/year), Search and Settings.
-- Until completed by default, with daily, weekly, monthly and yearly recurrence. Choose By rule and click each field to cycle through options, e.g. the last Sunday of November. Back up your database before upgrading to retain a 2.1.0-compatible copy.
+- Until completed by default, with daily, weekly, monthly and yearly recurrence. Choose Customizable and click each field to cycle through options, e.g. the last Sunday of November. Back up your database before upgrading to retain a 2.1.0-compatible copy.
 - Unfinished carry-forward tasks appear on the current date (or their future start date) and move to the next day without leaving duplicate unfinished entries. Completed tasks remain on their completion date.
 - Drag tasks up or down in Today; their saved order is shared with the calendar and search.
 - Automatic system time zone or a fixed UTC offset (including fractional offsets); system mode follows local daylight-saving rules.
@@ -87,14 +87,14 @@ The taskbar identity is stable across executable updates in the same data direct
 
 Минималистичный портативный органайзер задач для Windows.
 
-**Версия 2.2.0** · Русский и английский языки · Семь цветовых тем
+**Версия 2.3.0** · Русский и английский языки · Семь цветовых тем
 
 Без регистрации, телеметрии, облачных сервисов и установки.
 
 ## Возможности
 
 - Разделы «Сегодня», календарь (неделя, месяц, год), поиск и настройки.
-- Задачи до выполнения, ежедневные, еженедельные, ежемесячные и ежегодные повторения. В режиме «По правилу» выберите порядковый номер и день недели, например последнее воскресенье ноября. Нажимайте на параметры, чтобы менять их. Перед обновлением сделайте резервную копию базы данных для версии 2.1.0.
+- Задачи до выполнения, ежедневные, еженедельные, ежемесячные и ежегодные повторения. В режиме «Настраиваемое» выберите порядковый номер и день недели, например последнее воскресенье ноября. Нажимайте на параметры, чтобы менять их. Перед обновлением сделайте резервную копию базы данных для версии 2.1.0.
 - Незавершённые задачи до выполнения переносятся на следующий день без дублирования; завершённые сохраняются на дату выполнения.
 - Изменение порядка задач перетаскиванием с сохранением порядка в календаре и поиске.
 - Автоматический часовой пояс с учётом сезонного времени или фиксированное смещение UTC.
