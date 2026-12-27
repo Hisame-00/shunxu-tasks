@@ -50,18 +50,20 @@ std::wstring executablePath, taskbarId;
 NOTIFYICONDATAW tray{};
 bool trayReady = false, light = false, ru = false, closeToTray = true;
 bool popupActive = false;
-enum class Theme { light, winter, forest, slate, black };
+enum class Theme { light, winter, forest, slate, black, plugsuit, phantom };
 struct Palette { unsigned background, sidebar, card, border, accent, text, muted; };
 constexpr Palette palettes[] = {
     {0xE9EDF2,0xD3DAE3,0xFFFFFF,0xC2CAD5,0x24569C,0x10151D,0x4B5565},
     {0x0B1926,0x101F30,0x1A3045,0x243E54,0x85D9F5,0xF0F7FF,0xA6C1D5},
     {0x141B15,0x1B251C,0x263529,0x304333,0xB4D48C,0xEDF3E7,0xA6B59E},
     {0x101319,0x191F28,0x2B3543,0x3D4B5D,0xA9D0FA,0xF8FAFF,0xB5C2D3},
-    {0x09090B,0x111115,0x1C1C23,0x2D2D36,0xD9BF35,0xE2E0E5,0x96949F}
+    {0x09090B,0x111115,0x1C1C23,0x2D2D36,0xD9BF35,0xE2E0E5,0x96949F},
+    {0xE5E5EC,0x222432,0xF9F9FC,0xBEC1CD,0xB83C43,0x252735,0x656878},
+    {0x0B0B11,0x14141D,0x1C1D29,0x303342,0x83B39B,0xD9DBE6,0x818497}
 };
-constexpr const char* themeKeys[] = {"LIGHT","WINTER","FOREST","SLATE","BLACK"};
+constexpr const char* themeKeys[] = {"LIGHT","WINTER","FOREST","SLATE","BLACK","PLUGSUIT","PHANTOM"};
 Theme theme = Theme::slate;
-const Palette &palette(){return light ? palettes[0] : palettes[theme == Theme::light ? 3 : int(theme)];}
+const Palette &palette(){return palettes[int(theme)];}
 COLORREF gdiColor(unsigned c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 
 int renderFailures = 0;
@@ -1347,9 +1349,9 @@ int uiSmoke(const std::filesystem::path &directory) {
     checkUi(!v.actions.empty(), "No actionable controls");
     checkUi(renderFailures == 0, "Drawing exception");
   };
-  for (int themeIndex=0;themeIndex<5;++themeIndex) {
+  for (int themeIndex=0;themeIndex<7;++themeIndex) {
     theme=static_cast<Theme>(themeIndex);
-    bool bright=themeIndex==0; light=bright; ru=bright;
+    bool bright=themeIndex==0 || theme==Theme::plugsuit; light=bright; ru=bright;
     showView(mainView);
     redraw(mainView);
     checkUi(mainView.rows.size() == 24, "Today records");
@@ -1686,7 +1688,7 @@ int uiSmoke(const std::filesystem::path &directory) {
   }
   releaseBrand();
   std::ofstream out(directory / L"ui-result.txt");
-  out << "UI smoke passed: five themes, Today, three calendar modes, search, "
+  out << "UI smoke passed: seven themes, Today, three calendar modes, search, "
          "settings, editor, icon selection and persistence, default "
          "carry-forward, date grid, empty date editing, normalized separators, date character filtering, centered calendar symbols, six new icons, weekly repeat, wrapped event titles, "
          "theme-independent application icon, explicit taskbar metadata, "

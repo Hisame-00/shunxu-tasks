@@ -32,6 +32,13 @@ bool occurs(const Event& e,Date date){
         case Repeat::once:return date==e.start;
         case Repeat::daily:case Repeat::until_done:return true;
         case Repeat::weekly:return (e.weekdays&weekday_bit(date))!=0;
+        case Repeat::rule:{
+            auto rule=CalendarRule::unpack(e.weekdays);
+            if(rule.month && unsigned(b.month())!=rule.month)return false;
+            if(weekday{date}.iso_encoding()!=rule.mondayBasedDay+1)return false;
+            return rule.order==4 ? year_month_day{date+days{7}}.month()!=b.month()
+                                 : (unsigned(b.day())-1)/7==rule.order;
+        }
         case Repeat::monthly:return a.day()==b.day();
         case Repeat::yearly:return a.month()==b.month()&&a.day()==b.day();
     }
@@ -42,7 +49,7 @@ void validate(const Event& e){
     if(static_cast<int>(e.icon)<0||static_cast<int>(e.icon)>=eventIconCount)throw std::invalid_argument("Invalid event icon");
     if(e.description.find('\0')!=std::string::npos)throw std::invalid_argument("Invalid description");
     if(!year_month_day{e.start}.ok()||int(year_month_day{e.start}.year())<1||int(year_month_day{e.start}.year())>9999)throw std::invalid_argument("Invalid date");
-    if(static_cast<int>(e.repeat)<0||static_cast<int>(e.repeat)>5)throw std::invalid_argument("Invalid recurrence");
-    if(e.repeat==Repeat::weekly?(e.weekdays==0||e.weekdays>127):e.weekdays!=0)throw std::invalid_argument("Invalid weekdays");
+    if(static_cast<int>(e.repeat)<0||static_cast<int>(e.repeat)>6)throw std::invalid_argument("Invalid recurrence");
+    if(e.repeat==Repeat::rule ? (e.weekdays<1||e.weekdays>455) : e.repeat==Repeat::weekly?(e.weekdays==0||e.weekdays>127):e.weekdays!=0)throw std::invalid_argument("Invalid weekdays");
 }
 }

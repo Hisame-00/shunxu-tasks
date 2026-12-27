@@ -103,6 +103,14 @@ int main(){
         require(parse_date(date_string(d))==d,"date round trip");
         bool bad=false;try{parse_date("2026-02-29");}catch(const std::invalid_argument&){bad=true;}require(bad,"invalid date");
         require(Event{}.repeat==Repeat::until_done&&Event{}.icon==EventIcon::none,"default event recurrence and icon");
+        Event holiday{0,"Holiday",make_date(2026,1,1),Repeat::rule,CalendarRule{8,4,6}.pack()};
+        require(occurs(holiday,make_date(2027,8,29))&&!occurs(holiday,make_date(2027,8,22))&&occurs(holiday,make_date(2026,8,30)),"last Sunday August");
+        holiday.weekdays=CalendarRule{10,2,6}.pack();
+        require(occurs(holiday,make_date(2027,10,17))&&!occurs(holiday,make_date(2027,11,21)),"third Sunday October");
+        holiday.weekdays=CalendarRule{11,4,6}.pack();
+        require(occurs(holiday,make_date(2027,11,28)),"last Sunday November");
+        holiday.weekdays=CalendarRule{0,4,3}.pack();
+        require(occurs(holiday,make_date(2028,2,24))&&occurs(holiday,make_date(2028,3,30)),"monthly final Thursday");
         Event e{0,"Reading",d,Repeat::daily,0};
         require(!occurs(e,d-days{1})&&occurs(e,d+days{1}),"daily boundary");
         e.repeat=Repeat::weekly;e.weekdays=weekday_bit(d);
@@ -263,8 +271,8 @@ int main(){
         }
         {sqlite3* raw=nullptr;auto name=old6.u8string();require(sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()),&raw,SQLITE_OPEN_READONLY,nullptr)==SQLITE_OK,"open migrated schema");
             sqlite3_stmt* q=nullptr;int rc=sqlite3_prepare_v2(raw,"SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM sqlite_master WHERE name='wallpaper')",-1,&q,nullptr);
-            bool valid=rc==SQLITE_OK&&sqlite3_step(q)==SQLITE_ROW&&sqlite3_column_int(q,0)==9&&sqlite3_column_int(q,1)==0;
-            sqlite3_finalize(q);sqlite3_close(raw);require(valid,"schema 9 has no wallpaper table");}
+            bool valid=rc==SQLITE_OK&&sqlite3_step(q)==SQLITE_ROW&&sqlite3_column_int(q,0)==10&&sqlite3_column_int(q,1)==0;
+            sqlite3_finalize(q);sqlite3_close(raw);require(valid,"schema 10 has no wallpaper table");}
         auto old8=path;old8+=".v8";auto old8Backup=path;old8Backup+=".oldv8backup";auto newBackup=path;newBackup+=".v9backup";
         legacyFixture(old8,8);legacyFixture(old8Backup,8);
         std::vector<std::int64_t> added;
@@ -280,9 +288,11 @@ int main(){
                 added.push_back(db.add({0,"New icon",d,Repeat::daily,0,"",static_cast<EventIcon>(i)}));
             auto changed=*db.current(added.front(),d);changed.icon=EventIcon::flag;
             db.edit(changed,d+days{1});
+            auto holidayId=db.add(holiday);
             db.backup(newBackup);
             db.restore(old8Backup);checkLegacy8(db);
             db.restore(newBackup);checkLegacy8(db);
+            require(db.current(holidayId,holiday.start)->weekdays==holiday.weekdays,"calendar rule restored");
             bool rejected=false;changed.icon=static_cast<EventIcon>(eventIconCount);
             try{db.edit(changed,d+days{2});}catch(const std::invalid_argument&){rejected=true;}
             require(rejected,"first invalid icon rejected");

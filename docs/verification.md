@@ -4,7 +4,7 @@
 
 - C++23 core tests: dates, recurrence, completion, history, ordering, conflicts, deletion, backup, restore, corruption rejection and database migration.
 - Windows native smoke: graphics initialization, isolated database and embedded license resources.
-- UI smoke: five themes, calendar modes, search, settings, editor, keyboard editing, completion, scrolling, tray and taskbar identity.
+- UI smoke: seven themes, calendar modes, search, settings, editor, keyboard editing, completion, scrolling, tray and taskbar identity.
 - Release packaging: product version, system DLL imports, license notices and SHA-256 checksums.
 
 Run the commands in [README](../README.md#build-from-source). GitHub Actions also builds with MSVC and runs core tests.

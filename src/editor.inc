@@ -8,6 +8,7 @@ struct EditorState {
   Repeat repeat{Repeat::until_done};
   EventIcon icon{EventIcon::none};
   unsigned weekdays{};
+  CalendarRule rule{0,4,6};
   int panel{}; // 0 closed, 1 date picker, 2 recurrence choices, 3 icon choices
   UINT dpi = 96;
   float hoverX{-1}, hoverY{-1}, scroll{};
@@ -23,9 +24,9 @@ struct EditorState {
 EditorState form;
 constexpr float editorWidth = 382, nameRight = editorWidth - 16;
 
-constexpr std::array<Repeat, 5> repeatChoices{Repeat::until_done, Repeat::daily,
+constexpr std::array<Repeat, 6> repeatChoices{Repeat::until_done, Repeat::daily,
                                               Repeat::weekly, Repeat::monthly,
-                                              Repeat::yearly};
+                                              Repeat::yearly, Repeat::rule};
 float descriptionShift() { return 0.f; }
 
 // Only ASCII date digits and the three supported separators reach the buffer.
@@ -57,12 +58,12 @@ std::optional<std::wstring> filteredDatePaste(std::wstring_view input) {
 }
 
 float formHeight() {
-  float h = 467 + (form.repeat == Repeat::weekly ? 42.f : 0.f) +
+  float h = 467 + (form.repeat==Repeat::rule ? 102.f : 0.f) + (form.repeat == Repeat::weekly ? 42.f : 0.f) +
             (form.error.empty() ? 0.f : 30.f);
   if (form.panel == 1)
     h += 260;
   if (form.panel == 2)
-    h += 160;
+    h += 190;
 
   return h;
 }
@@ -160,7 +161,7 @@ void formSave(HWND w) {
           utf8(title.substr(first, last - first + 1)),
           form.date,
           form.repeat,
-          form.repeat == Repeat::weekly ? form.weekdays : 0,
+          form.repeat == Repeat::rule ? form.rule.pack() : form.repeat == Repeat::weekly ? form.weekdays : 0,
           sourceText(form.description),
           form.icon};
   {
@@ -175,6 +176,7 @@ void formSave(HWND w) {
 }
 const wchar_t *repeatLabel(Repeat r) {
   switch (r) {
+  case Repeat::rule: return tr(L"By rule",L"По правилу");
   case Repeat::once:
     return tr(L"One-time (existing)", L"Однократно (ранее)");
   case Repeat::daily:
@@ -322,13 +324,30 @@ void drawEditor(HWND w) {
   drawFieldScroll(p, form.name, 79, 108);
   drawFieldScroll(p, form.description, 145 + shift, 207 + shift);
   float y = 220 + shift;
-  p.text(tr(L"Date", L"Дата"), D2D1::RectF(16, y, right, y + 24), 14, muted());
+  bool byRule=form.repeat==Repeat::rule;
+  std::array<std::wstring,3> preview{};
+  if(byRule){
+    Event probe{0,"",form.date,Repeat::rule,form.rule.pack()};
+    auto day=std::max(form.date,today());
+    for(auto &entry:preview){
+      while(day<=make_date(9999,12,31)&&!occurs(probe,day))day+=std::chrono::days{1};
+      if(day>make_date(9999,12,31))break;
+      auto iso=wide(date_string(day));
+      entry=iso.substr(8)+L"."+iso.substr(5,2)+L"."+iso.substr(0,4);
+      day+=std::chrono::days{1};
+    }
+  }
+  p.text(byRule?tr(L"Next date",L"Ближайшая дата"):tr(L"Date", L"Дата"), D2D1::RectF(16, y, right, y + 24), 14, muted());
   y += 27;
   auto label = wide(date_string(form.date));
   label = label.substr(8, 2) + L"." + label.substr(5, 2) + L"." +
             label.substr(0, 4);
   float mid=(16+right)/2;
   auto dateButton = D2D1::RectF(16, y, mid-4, y + 32);
+  if(byRule){
+    p.fill(dateButton,surface(),5);
+    p.text(preview[0],dateButton,16,accent(),true,true);
+  }else{
   form.dateRect=dateButton; form.dateRect.top-=form.scroll;form.dateRect.bottom-=form.scroll;
   if(form.manualDateActive)label=form.manualDate;
   control(
@@ -354,6 +373,7 @@ void drawEditor(HWND w) {
       float cursor=dateButton.left+9+p.textWidth(form.manualDate.substr(0,form.dateCursor),16);
       p.line(cursor,y+7,cursor,y+25,accent(),1.3f);
     }
+  }
   }
   p.text(tr(L"Repeat", L"Повторение"), D2D1::RectF(mid+4, y-27, right, y-3), 14,
          muted());
@@ -416,13 +436,17 @@ void drawEditor(HWND w) {
     y = topY + 260;
   }
   if (form.panel == 2) {
-    auto panel = D2D1::RectF(16, y - 3, right, y + 157);
+    auto panel = D2D1::RectF(16, y - 3, right, y + 187);
     p.fill(panel, color(0x1f1f1f, 0xf4f4f4), 5);
     p.border(panel, lineColor(), 5);
     for (auto r : repeatChoices) {
       control(
           D2D1::RectF(20, y, right - 4, y + 29), repeatLabel(r),
           [w, r] {
+            if(r==Repeat::rule){
+              form.manualDateActive=false;
+              form.error.clear();
+            }
             form.repeat = r;
             form.panel = 0;
             formResize(w);
@@ -431,6 +455,39 @@ void drawEditor(HWND w) {
       y += 30;
     }
     y += 10;
+  }
+  if(byRule){
+    auto &rule=form.rule;
+    auto option=[&](float x,float end,const std::wstring& name,std::function<void()> change){
+      control(D2D1::RectF(x,y,end,y+30),name+L"  ›",[w,change]{
+        change();
+        InvalidateRect(w,nullptr,FALSE);
+      },true,false,true,14);
+    };
+    option(16,mid-4,rule.month?tr(L"Every year",L"Каждый год"):tr(L"Every month",L"Каждый месяц"),[]{
+      form.rule.month=form.rule.month?0:unsigned(std::chrono::year_month_day{form.date}.month());
+    });
+    if(rule.month)option(mid+4,right,monthLabel(make_date(2000,rule.month,1),false),[]{
+      form.rule.month=form.rule.month%12+1;
+    });
+    y+=35;
+    const wchar_t* ranks[]={L"1",L"2",L"3",L"4",tr(L"Last",L"Последний")};
+    const wchar_t* daysEn[]={L"Monday",L"Tuesday",L"Wednesday",L"Thursday",L"Friday",L"Saturday",L"Sunday"};
+    const wchar_t* daysRu[]={L"Понедельник",L"Вторник",L"Среда",L"Четверг",L"Пятница",L"Суббота",L"Воскресенье"};
+    auto day=rule.mondayBasedDay;
+    auto rank=ranks[rule.order];
+    if(ru&&rule.order==4){
+      if(day==6)rank=L"Последнее";
+      if(day==2||day==4||day==5)rank=L"Последняя";
+    }
+    option(16,mid-4,rank,[]{form.rule.order=(form.rule.order+1)%5;});
+    option(mid+4,right,(ru?daysRu:daysEn)[day],[]{form.rule.mondayBasedDay=(form.rule.mondayBasedDay+1)%7;});
+    y+=34;
+    for(int i=0;i<3;++i){
+      float dx=(right-16)/3;
+      p.text(preview[i],D2D1::RectF(16+i*dx,y,16+(i+1)*dx,y+24),14,i?muted():accent(),false,true);
+    }
+    y+=33;
   }
   if (form.repeat == Repeat::weekly) {
     for (int i = 0; i < 7; ++i) {
@@ -602,7 +659,7 @@ LRESULT CALLBACK editorProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
       InvalidateRect(w, nullptr, FALSE);
       return 0;
     case WM_LBUTTONDBLCLK:
-      if(GET_Y_LPARAM(lp)/formScale()>=28 && GET_Y_LPARAM(lp)/formScale()<form.viewport &&
+      if(form.repeat!=Repeat::rule && GET_Y_LPARAM(lp)/formScale()>=28 && GET_Y_LPARAM(lp)/formScale()<form.viewport &&
          inside(GET_X_LPARAM(lp)/formScale(),GET_Y_LPARAM(lp)/formScale(),form.dateRect)){
         form.manualDateActive=true;form.manualDate.clear();form.dateCursor=0;
         form.panel=0;form.pressed=false;form.error.clear();SetFocus(w);formResize(w);return 0;
@@ -768,6 +825,9 @@ void createEvent(View &v, Date date, std::optional<Event> event,
   form.owner = v.window;
   form.date = editing ? editing->start : date;
   form.repeat = editing ? editing->repeat : Repeat::until_done;
+  form.rule = editing && editing->repeat==Repeat::rule
+    ? CalendarRule::unpack(editing->weekdays)
+    : CalendarRule{unsigned(std::chrono::year_month_day{form.date}.month()),4,6};
   form.icon = editing ? editing->icon : EventIcon::none;
   form.weekdays = editing && editing->repeat == Repeat::weekly
                       ? editing->weekdays

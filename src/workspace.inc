@@ -5,7 +5,7 @@ float left(const View &) { return 80.f; }
 auto fg(){return D2D1::ColorF(palette().text);}
 auto muted(){return D2D1::ColorF(palette().muted);}
 auto surface(){return D2D1::ColorF(palette().card);}
-auto selectedColor(){return D2D1::ColorF(palette().border);}
+auto selectedColor(){return D2D1::ColorF(theme==Theme::plugsuit?0xD4D5DF:palette().border);}
 D2D1_COLOR_F hoverColor(){
   auto a=surface(), b=D2D1::ColorF(palette().accent);
   constexpr float t=.14f;
@@ -388,7 +388,7 @@ void applySettings(View &v){
   db.preference("closeToTray",v.draftTray?"true":"false");
   db.preference("firstWeekday",std::to_string(v.draftWeek));
   db.preference("timeZone",utf8(v.draftTimeZone));
-  autostart=v.draftAuto; theme=v.draftTheme; light=theme==Theme::light;
+  autostart=v.draftAuto; theme=v.draftTheme; light=theme==Theme::light || theme==Theme::plugsuit;
   ru=v.draftRu; closeToTray=v.draftTray; firstWeekday=v.draftWeek; timeZoneKey=v.draftTimeZone;
   applyWindowBrand(v.window); resetSettingsDraft(v); refresh();
 }
@@ -457,13 +457,13 @@ void drawNavigation(View &v, Paint &p) {
     auto r = D2D1::RectF(8, y, 50, y + 42);
     bool active = v.page == page;
     if (active || inside(v.hoverX, v.hoverY, r))
-      p.fill(r, selectedColor(), 6);
+      p.fill(r, theme==Theme::plugsuit?D2D1::ColorF(0x393B4C):selectedColor(), 6);
     float sc = scale(v), stroke = std::max(1.f, std::round(1.7f * sc)) / sc;
     auto snap = [&](float n) {
       return (std::round(n * sc - stroke * sc / 2) + stroke * sc / 2) / sc;
     };
     float x = snap(29), cy = snap(y + 21);
-    auto c = active ? accent() : muted();
+    auto c = theme==Theme::plugsuit ? D2D1::ColorF(active?0xF17A73:0xDDDFE9) : active ? accent() : muted();
     auto line = [&](float x1, float y1, float x2, float y2) {
       p.line(snap(x1), snap(y1), snap(x2), snap(y2), c, stroke);
     };
@@ -948,7 +948,7 @@ void drawCalendar(View &v, Paint &p) {
                             D2D1_ANTIALIAS_MODE_ALIASED);
   auto box = [&](Date date, D2D1_RECT_F r, bool outside) {
     bool hovered=inside(v.hoverX,v.hoverY,r);
-    auto fill = v.selected == date ? accent() : hovered ? hoverColor() : D2D1::ColorF(palette().sidebar);
+    auto fill = v.selected == date ? accent() : hovered ? hoverColor() : D2D1::ColorF(theme==Theme::plugsuit?0xF6F6FA:palette().sidebar);
     float opacity = outside ? .5f : 1.f;
     if (v.selected == date)
       opacity = 1;
@@ -1284,9 +1284,9 @@ void drawSettings(View &v, Paint &p) {
   p.line(l, y, right, y, lineColor());
   y += 14;
   p.text(tr(L"Appearance",L"Внешний вид"),D2D1::RectF(l,y,right,y+26),18,fg(),true);y+=36;
-  const wchar_t* names[]={tr(L"Light",L"Светлая"),tr(L"Winter forest",L"Зимний лес"),tr(L"Forest",L"Лесная чаща"),tr(L"Slate",L"Сланец"),tr(L"Almost black",L"Почти чёрная")};
+  const wchar_t* names[]={tr(L"Light",L"Светлая"),tr(L"Winter forest",L"Зимний лес"),tr(L"Forest",L"Лесная чаща"),tr(L"Slate",L"Сланец"),tr(L"Almost black",L"Почти чёрная"),tr(L"Plugsuit",L"Комбинезон"),tr(L"Phantom",L"Фантом")};
   float tw=(right-l-16)/3;
-  for(int i=0;i<5;++i){float xx=l+(i%3)*(tw+8), yy=y+(i/3)*86;auto &pal=palettes[i];auto r=D2D1::RectF(xx,yy,xx+tw,yy+56);
+  for(int i=0;i<7;++i){float xx=l+(i%3)*(tw+8), yy=y+(i/3)*86;auto &pal=palettes[i];auto r=D2D1::RectF(xx,yy,xx+tw,yy+56);
     p.fill(r,D2D1::ColorF(pal.background),6);p.fill(D2D1::RectF(xx+3,yy+3,xx+16,yy+53),D2D1::ColorF(pal.sidebar),3);
     p.fill(D2D1::RectF(xx+22,yy+7,xx+tw*.45f,yy+10),D2D1::ColorF(pal.accent),1);
     for(int j=0;j<2;++j)p.fill(D2D1::RectF(xx+22,yy+15+17*j,xx+tw-7,yy+28+17*j),D2D1::ColorF(pal.card),4);
@@ -1294,7 +1294,7 @@ void drawSettings(View &v, Paint &p) {
     p.text(names[i],D2D1::RectF(xx,yy+57,xx+tw,yy+81),13,muted(),false,true);
     hit(v,D2D1::RectF(xx,yy,xx+tw,yy+81),[&v,i]{v.draftTheme=static_cast<Theme>(i);applySettings(v);});
   }
-  y+=180;p.line(l,y,right,y,lineColor());y+=12;
+  y+=266;p.line(l,y,right,y,lineColor());y+=12;
   p.text(tr(L"Backups",L"Резервные копии"),D2D1::RectF(l,y,right,y+26),18,fg(),true);y+=36;
   button(
       v, p, D2D1::RectF(l, y, std::min(right,l+340), y + 32),
@@ -1327,7 +1327,7 @@ void drawSettings(View &v, Paint &p) {
   scrollbar(v, p, 65, z.height - 55, z.height - 120 + v.scrollLimit, v.offset);
   auto about = fg();
   about.a = .45f;
-  p.text(L"Shunxu-Tasks · 2.1.0",
+  p.text(L"Shunxu-Tasks · 2.2.0",
          D2D1::RectF(l, z.height - 23, l+220, z.height - 9), 12, about);
   button(v,p,D2D1::RectF(l,z.height-51,l+125,z.height-27),tr(L"License",L"Лицензия"),[&v]{showLicense(v.window);},true,false,14);
 }

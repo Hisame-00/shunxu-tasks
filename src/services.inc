@@ -185,8 +185,8 @@ void readSettings() {
   ru = db.preference("language") == "ru";
   theme=Theme::slate;
   auto savedTheme=db.preference("theme").value_or("SLATE");
-  for(int i=0;i<5;++i)if(savedTheme==themeKeys[i])theme=static_cast<Theme>(i);
-  light=theme==Theme::light;
+  for(int i=0;i<7;++i)if(savedTheme==themeKeys[i])theme=static_cast<Theme>(i);
+  light=theme==Theme::light || theme==Theme::plugsuit;
   closeToTray = db.preference("closeToTray") != "false";
   autostart = db.preference("autostart") == "true";
   firstWeekday = 0;

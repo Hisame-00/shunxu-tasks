@@ -8,14 +8,14 @@
 
 Minimalist, portable, offline task organizer for Windows.
 
-**Version 2.1.0** · English and Russian · Five color themes
+**Version 2.2.0** · English and Russian · Seven color themes
 
 No accounts, telemetry, cloud services or installation.
 
 ## Features
 
 - Today, Calendar (week/month/year), Search and Settings.
-- Until completed by default, with daily, weekly, monthly and yearly recurrence.
+- Until completed by default, with daily, weekly, monthly and yearly recurrence. Choose By rule and click each field to cycle through options, e.g. the last Sunday of November. Back up your database before upgrading to retain a 2.1.0-compatible copy.
 - Unfinished carry-forward tasks appear on the current date (or their future start date) and move to the next day without leaving duplicate unfinished entries. Completed tasks remain on their completion date.
 - Drag tasks up or down in Today; their saved order is shared with the calendar and search.
 - Automatic system time zone or a fixed UTC offset (including fractional offsets); system mode follows local daylight-saving rules.
@@ -77,7 +77,7 @@ See [LICENSE](LICENSE), [NOTICE](NOTICE), [third-party notices](THIRD_PARTY_NOTI
 
 Copyright © 2026 Hisame-00.
 
-The application uses one neutral logo in both themes. The system tray glyph adapts to the Windows theme.
+The application uses one neutral logo in all themes. The system tray glyph adapts to the Windows theme.
 
 The taskbar identity is stable across executable updates in the same data directory. Moving the portable folder or upgrading from a build without explicit taskbar identity may require unpinning the old shortcut and pinning the running application once. No global icon caches or shortcuts are deleted.
 
@@ -87,14 +87,14 @@ The taskbar identity is stable across executable updates in the same data direct
 
 Минималистичный портативный органайзер задач для Windows.
 
-**Версия 2.1.0** · Русский и английский языки · Пять цветовых тем
+**Версия 2.2.0** · Русский и английский языки · Семь цветовых тем
 
 Без регистрации, телеметрии, облачных сервисов и установки.
 
 ## Возможности
 
 - Разделы «Сегодня», календарь (неделя, месяц, год), поиск и настройки.
-- Задачи до выполнения, ежедневные, еженедельные, ежемесячные и ежегодные повторения.
+- Задачи до выполнения, ежедневные, еженедельные, ежемесячные и ежегодные повторения. В режиме «По правилу» выберите порядковый номер и день недели, например последнее воскресенье ноября. Нажимайте на параметры, чтобы менять их. Перед обновлением сделайте резервную копию базы данных для версии 2.1.0.
 - Незавершённые задачи до выполнения переносятся на следующий день без дублирования; завершённые сохраняются на дату выполнения.
 - Изменение порядка задач перетаскиванием с сохранением порядка в календаре и поиске.
 - Автоматический часовой пояс с учётом сезонного времени или фиксированное смещение UTC.
