@@ -590,14 +590,17 @@ void paint(View &v) {
   v.scrollTracks.clear();
   Paint p(rt);
   p.fill(D2D1::RectF(0, 0, size.width, 28), color(0x171717, 0xe8e8e8));
-  p.text(L"顺序 Tasks", D2D1::RectF(10, 0, size.width - 140, 28), 15,
-         color(0xeeeeee, 0x252525));
-  auto c = color(0xeeeeee, 0x252525);
+  // The Plugsuit title bar shares the dark navigation background.
+  const auto c = theme == Theme::plugsuit ? D2D1::ColorF(0xDDDFE9)
+                                          : color(0xeeeeee, 0x252525);
+  const auto hover = theme == Theme::plugsuit ? D2D1::ColorF(0x393B4C)
+                                              : color(0x383838, 0xdddddd);
+  p.text(L"顺序 Tasks", D2D1::RectF(10, 0, size.width - 140, 28), 15, c);
   for (int i = 0; i < 3; ++i) {
     float x = size.width - 44.f * (i + 1), cx = x + 22;
     if (v.chromeHover == i)
       p.fill(D2D1::RectF(x, 0, x + 44, 28),
-             i == 0 ? D2D1::ColorF(0xb73535) : color(0x383838, 0xdddddd));
+             i == 0 ? D2D1::ColorF(0xb73535) : hover);
     if (i == 0) {
       auto stroke = v.chromeHover == 0 ? D2D1::ColorF(0xffffff) : c;
       p.line(cx - 5, 9, cx + 5, 19, stroke, 1.3f);
